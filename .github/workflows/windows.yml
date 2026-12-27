@@ -31,6 +31,7 @@ jobs:
           $zig = python -c "import ziglang, pathlib; print(pathlib.Path(ziglang.__file__).parent/'zig.exe')"
           python windows/build.py --zig "$zig"
       - name: Launch extracted desktop in a Unicode path without system Python or FFmpeg
+        timeout-minutes: 4
         shell: pwsh
         run: |
           $dir = Join-Path $env:RUNNER_TEMP "配音 测试"
@@ -44,9 +45,17 @@ jobs:
             Get-Content "$env:LOCALAPPDATA\VoiceDubStudio\startup.log" -ErrorAction SilentlyContinue
             throw "Desktop launch failed $($proc.ExitCode)"
           }
+      - name: Test subtitle export, timing and cancellation without external tools
+        timeout-minutes: 5
+        shell: pwsh
+        run: |
+          $app = Join-Path $env:RUNNER_TEMP "配音 测试\VoiceDubStudio"
+          $env:Path = "$env:SystemRoot\System32;$env:SystemRoot"
           $env:QT_QPA_PLATFORM = "offscreen"
-          & "$app\runtime\python.exe" -X utf8 -B -m unittest discover -s "$app\app\tests" -v
+          & "$app\runtime\python.exe" -X utf8 -B -u -m unittest discover -s "$app\app\tests" -v
       - name: Verify on-demand CPU engine and SDK imports
+        if: success() || failure()
+        timeout-minutes: 10
         shell: pwsh
         run: |
           $app = Join-Path $env:RUNNER_TEMP "配音 测试\VoiceDubStudio"

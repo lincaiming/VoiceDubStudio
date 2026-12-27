@@ -2,6 +2,7 @@
 
 import os
 import subprocess as sp
+import time
 import unicodedata
 import uuid
 import wave
@@ -250,6 +251,55 @@ Format: Layer,Start,End,Style,Name,MarginL,MarginR,MarginV,Effect,Text
     )
 
 
+def _encode(cmd, tmp, ms, progress, abort):
+    """Keep the Windows console handles out of FFmpeg and never wait on a pipe for progress."""
+    log = tmp / "ff.log"
+    report = tmp / "encode.progress"
+    timeout = max(45, min(300, ms / 1000))
+    last_update = time.monotonic()
+    position = -1
+    expired = False
+    with log.open("wb") as err:
+        p = sp.Popen(cmd, creationflags=NO_CONSOLE, cwd=tmp, stdin=sp.DEVNULL, stdout=sp.DEVNULL, stderr=err)
+        try:
+            while True:
+                abort()
+                try:
+                    p.wait(timeout=0.25)
+                    break
+                except sp.TimeoutExpired:
+                    pass
+                try:
+                    with report.open("rb") as stream:
+                        stream.seek(max(0, report.stat().st_size - 2048))
+                        lines = stream.read().splitlines()
+                except OSError:
+                    lines = []
+                for line in reversed(lines):
+                    if line.startswith(b"out_time_us="):
+                        try:
+                            t = int(line.partition(b"=")[2])
+                        except ValueError:
+                            continue
+                        if t > position:
+                            position = t
+                            last_update = time.monotonic()
+                            progress(min(1.0, max(0.0, t / (ms * 1000))))
+                        break
+                if time.monotonic() - last_update > timeout:
+                    expired = True
+                    break
+        finally:
+            if p.poll() is None:
+                p.kill()
+                p.wait()
+    if expired or p.returncode:
+        reason = "导出进度停滞，已停止 FFmpeg。" if expired else f"FFmpeg 退出码 {p.returncode}。"
+        detail = log.read_text(encoding="utf-8", errors="replace")[-650:]
+        raise RuntimeError(reason + "\n" + detail)
+    progress(1.0)
+
+
 def video_export(src, dst, rows, mixpath, mode, info, start, ms, preview, progress, abort):
     """Assemble in an empty work directory: subtitle filenames never enter a filter expression."""
     if mode not in ("burn", "keep", "soft"):
@@ -257,7 +307,17 @@ def video_export(src, dst, rows, mixpath, mode, info, start, ms, preview, progre
     tmp = mixpath.parent
     (tmp / "track.srt").write_text(srt(rows), encoding="utf-8")
     (tmp / "track.ass").write_text(burn_ass(rows, info), encoding="utf-8")
-    cmd = ["ffmpeg", "-hide_banner", "-nostdin", "-v", "error", "-y", "-progress", "pipe:1", "-nostats"]
+    cmd = [
+        "ffmpeg",
+        "-hide_banner",
+        "-nostdin",
+        "-v",
+        "error",
+        "-y",
+        "-progress",
+        "encode.progress",
+        "-nostats",
+    ]
     if start:
         cmd += ["-ss", f"{start / 1000:.3f}"]
     cmd += ["-i", str(src.resolve()), "-i", str(mixpath.resolve())]
@@ -297,6 +357,8 @@ def video_export(src, dst, rows, mixpath, mode, info, start, ms, preview, progre
         ]
     if preview:
         cmd += ["-t", f"{ms / 1000:.3f}"]
+    if ms >= 3000:
+        cmd += ["-af", "loudnorm=I=-16:TP=-1.8:LRA=8"]
     cmd += [
         "-c:a",
         "aac",
@@ -304,8 +366,6 @@ def video_export(src, dst, rows, mixpath, mode, info, start, ms, preview, progre
         "192k",
         "-ar",
         "48000",
-        "-af",
-        "loudnorm=I=-16:TP=-1.8:LRA=8",
         "-metadata:s:a:0",
         "language=zho",
         "-map_metadata",
@@ -316,33 +376,8 @@ def video_export(src, dst, rows, mixpath, mode, info, start, ms, preview, progre
         "+faststart",
         str(dst.resolve()),
     ]
-    with (tmp / "ff.log").open("wb") as err:
-        cmd[0] = executable("ffmpeg")
-        p = sp.Popen(
-            cmd,
-            creationflags=NO_CONSOLE,
-            cwd=tmp,
-            stdout=sp.PIPE,
-            stderr=err,
-            text=True,
-            encoding="utf-8",
-            errors="replace",
-        )
-        try:
-            for line in p.stdout:
-                abort()
-                if line.startswith("out_time_us="):
-                    try:
-                        progress(min(1.0, max(0.0, int(line.split("=")[1]) / (ms * 1000))))
-                    except ValueError:
-                        pass
-            if p.wait():
-                raise RuntimeError((tmp / "ff.log").read_text(encoding="utf-8", errors="replace")[-650:])
-        finally:
-            if p.poll() is None:
-                p.terminate()
-                p.wait()
-            p.stdout.close()
+    cmd[0] = executable("ffmpeg")
+    _encode(cmd, tmp, ms, progress, abort)
     abort()
     result = probe(dst)
     tolerance = max(90, round(1100 / max(1, info["fps"])))

@@ -239,6 +239,44 @@ class StudioTests(unittest.TestCase):
         with self.assertRaises(w.Stopped):
             w.work(self.job, abort, self.tone)
 
+    def test_longer_export(self):
+        # Exercise the full loudness filter as well as the sub-three-second path.
+        video = c.HOME / "四秒 片段.mp4"
+        c.run(
+            [
+                "ffmpeg",
+                "-v",
+                "error",
+                "-nostdin",
+                "-f",
+                "lavfi",
+                "-i",
+                "color=c=black:s=480x270:r=30:d=4",
+                "-c:v",
+                "libx264",
+                "-pix_fmt",
+                "yuv420p",
+                video,
+            ],
+            timeout=30,
+        )
+        self.job["video"] = str(video)
+        self.assertEqual(c.probe(self.render("keep"))["ms"], 4000)
+
+    def test_encoder_can_cancel_before_first_progress(self):
+        import time
+
+        start = time.monotonic()
+
+        def cancel():
+            raise w.Stopped()
+
+        with tempfile.TemporaryDirectory(dir=c.HOME) as tmp, self.assertRaises(w.Stopped):
+            r._encode(
+                [sys.executable, "-c", "import time;time.sleep(30)"], Path(tmp), 4000, lambda n: None, cancel
+            )
+        self.assertLess(time.monotonic() - start, 10)
+
     def test_gui_roundtrip(self):
         from dialogs import Settings, VoiceDialog
         from studio import Window, app_create

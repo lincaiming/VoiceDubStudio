@@ -131,14 +131,14 @@ class Window(QMainWindow, Listen):
         self.restore()
         self.resize(
             min(1340, self.screen().availableGeometry().width() - 48),
-            min(858, self.screen().availableGeometry().height() - 70),
+            min(858, self.screen().availableGeometry().height() - (44 if WINDOWS else 48)),
         )
 
     def build(self):
         root = QWidget()
         root.setObjectName("root")
         rect = self.screen().availableGeometry()
-        if rect.width() < 1060 or rect.height() < 735:
+        if rect.width() < 1060 or rect.height() < 728:
             scroll = QScrollArea(self)
             scroll.setWidgetResizable(True)
             scroll.setFrameShape(QScrollArea.Shape.NoFrame)
