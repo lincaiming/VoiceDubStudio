@@ -214,7 +214,7 @@ class VoiceDialog(QDialog):
                 "删除“{name}”的本地参考副本、分句缓存和试听文件？原始录音与已导出的成片将保留。",
                 name=v["name"],
             ),
-            tr("删除音色"),
+            "删除音色",
             True,
         ):
             return
@@ -241,7 +241,7 @@ class VoiceDialog(QDialog):
                         start=start,
                         length=length,
                     ),
-                    tr("确认片段原文"),
+                    "确认片段原文",
                     True,
                 ):
                     self.text.setFocus()
@@ -294,14 +294,14 @@ class Settings(QDialog):
         f.addRow(tr("资源状态"), self.info)
         layout.addLayout(f)
         self.modelstate()
-        note = label(
+        note = label("", "muted")
+        note.setText(
             (
                 tr("首次使用先下载配音引擎，再获取所选模型。选「仅使用本地资源」时不会自动联网。")
                 if BUNDLED
                 else tr("可直接选择已有的 models 目录。首次合成会按所选来源下载缺失的模型。")
             )
-            + (tr("合成使用本地录音和本地权重。") if WINDOWS else tr("配音进程会禁用互联网连接。")),
-            "muted",
+            + (tr("合成使用本地录音和本地权重。") if WINDOWS else tr("配音进程会禁用互联网连接。"))
         )
         note.setWordWrap(True)
         layout.addWidget(note)
@@ -315,7 +315,9 @@ class Settings(QDialog):
         cancel.clicked.connect(self.reject)
         save = button("保存", "tick", "main")
         save.clicked.connect(self.commit)
-        dl = button(tr("下载 {size}", size=opt["size"]), "down")
+        dl = button("下载 {size}", "down")
+        dl.setProperty("caption", None)
+        dl.setText(tr("下载 {size}", size=opt["size"]))
         dl.clicked.connect(lambda: self.commit(True))
         layout.addStretch()
         layout.addLayout(row(dl, 1, cancel, save))

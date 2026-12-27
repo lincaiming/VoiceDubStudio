@@ -1,7 +1,6 @@
 """Process-local FFmpeg commands, media probing and MP4 export."""
 
 import json
-import shutil
 import subprocess as sp
 import time
 import unicodedata
@@ -26,6 +25,19 @@ def run(cmd, **kwargs):
     return r.stdout
 
 
+def _rotated(vs):
+    values = [s.get("rotation", 0) for s in vs.get("side_data_list", [])]
+    if "rotate" in vs.get("tags", {}):
+        values.append(vs["tags"]["rotate"])
+    for val in values:
+        try:
+            if abs(round(float(val))) % 180 == 90:
+                return True
+        except (TypeError, ValueError):
+            pass
+    return False
+
+
 def probe(path):
     obj = json.loads(
         run(
@@ -33,8 +45,8 @@ def probe(path):
                 "ffprobe",
                 "-v",
                 "error",
-                "-show_entries",
-                "format=duration:stream=codec_type,codec_name,width,height,duration,avg_frame_rate:stream_disposition=attached_pic:stream_side_data=rotation",
+                "-show_format",
+                "-show_streams",
                 "-of",
                 "json",
                 Path(path).resolve(),
@@ -59,7 +71,7 @@ def probe(path):
     if ms <= 0:
         raise ValueError(tr("无法识别视频时长。"))
     w, h = vs["width"], vs["height"]
-    if any(abs(s.get("rotation", 0)) % 180 == 90 for s in vs.get("side_data_list", [])):
+    if _rotated(vs):
         w, h = h, w
     r = vs.get("avg_frame_rate", "0/1").split("/")
     return dict(
@@ -214,7 +226,7 @@ def video_export(src, dst, rows, mixpath, mode, info, start, ms, preview, progre
         if mode == "burn":
             if BUNDLED and not WINDOWS:
                 # Keep arbitrary user paths out of the FFmpeg filter expression.
-                shutil.copytree(ROOT.parent / "fonts", tmp / "fonts")
+                (tmp / "fonts").symlink_to(ROOT.parent / "fonts", target_is_directory=True)
                 filters.append("ass=track.ass:fontsdir=fonts")
             else:
                 filters.append("ass=track.ass")

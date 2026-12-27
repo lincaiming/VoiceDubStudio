@@ -36,7 +36,7 @@ def device_label():
 
 
 class Window(QMainWindow, Listen):
-    def __init__(self):
+    def __init__(self, restore=True):
         super().__init__()
         self.opt = load_settings()
         if self.opt["theme"] not in THEMES:
@@ -70,7 +70,7 @@ class Window(QMainWindow, Listen):
         self.fill_voices(self.opt["voice"])
         self.refresh_appearance()
         self.timeline.populate([])
-        self.restore()
+        self.restore(restore)
         self.resize(
             min(1340, self.screen().availableGeometry().width() - 48),
             min(858, self.screen().availableGeometry().height() - (44 if WINDOWS else 48)),
@@ -120,8 +120,12 @@ class Window(QMainWindow, Listen):
             return tr("试听 / 成片")
         return tr("试听" if "preview" in self.ports else "成片")
 
-    def restore(self):
-        paths = [Path(self.opt[k]) for k in ["video", "subs"] if self.opt[k] and Path(self.opt[k]).is_file()]
+    def restore(self, load_previous=True):
+        paths = (
+            [Path(self.opt[k]) for k in ["video", "subs"] if self.opt[k] and Path(self.opt[k]).is_file()]
+            if load_previous
+            else []
+        )
         if paths:
             self.import_paths(paths, True)
         self.update_controls()
@@ -219,6 +223,8 @@ class Window(QMainWindow, Listen):
         changed = accepted and any(d.opt[k] != self.opt[k] for k in ("models", "device", "engines"))
         if accepted:
             self.opt = d.opt
+            if self.opt["device"] == "cuda" and not self.gpu:
+                self.gpu = device_label()
             self.save()
             self.refresh_model()
         if changed or d.cleared:
@@ -293,7 +299,7 @@ class Window(QMainWindow, Listen):
             if reference:
                 self.voices_dialog(True, reference)
         except Exception as e:
-            msg(self, e, tr("无法导入"))
+            msg(self, e, "无法导入")
 
     def display(self, kind, play=False):
         if kind not in self.ports:
@@ -399,6 +405,18 @@ class Window(QMainWindow, Listen):
                 0,
             )
 
+    def ensure_device(self):
+        if self.opt["device"] != "cuda":
+            return True
+        if not self.gpu:
+            self.gpu = device_label()
+            if self.gpu:
+                self.refresh_model()
+        if not self.gpu:
+            msg(self, tr("没有检测到 NVIDIA 驱动。请检查 nvidia-smi，或在设置中切换到 CPU。"))
+            return False
+        return True
+
     def start(self, action):
         if self.busy:
             return
@@ -408,12 +426,12 @@ class Window(QMainWindow, Listen):
             return
         if not self.opt["voice"] and not self.voices_dialog():
             return
-        if self.opt["device"] == "cuda" and not self.gpu:
-            return msg(self, tr("没有检测到 NVIDIA 驱动。请检查 nvidia-smi，或在设置中切换到 CPU。"))
+        if not self.ensure_device():
+            return
         try:
             job = self.project.job(action, self.opt, self.timeline.current)
         except ValueError as e:
-            return msg(self, e, tr("请核对字幕时间"))
+            return msg(self, e, "请核对字幕时间")
         self.view.media.pause()
         self.player.stop()
         self.player.setSource(QUrl())
@@ -424,6 +442,8 @@ class Window(QMainWindow, Listen):
         self.prepare(action, job)
 
     def prepare(self, action, job=None):
+        if not self.ensure_device():
+            return
         try:
             stages = plan(self.opt, action)
             prompt, enough = download_prompt(self.opt, stages)
@@ -432,7 +452,7 @@ class Window(QMainWindow, Listen):
         if not stages:
             return self.status(tr("资源已就绪"), 100)
         if prompt:
-            confirmed = msg(self, prompt, tr("准备资源"), enough, directories=True)
+            confirmed = msg(self, prompt, "准备资源", enough, directories=True)
             if not enough or not confirmed:
                 return
         self.runner.start(stages, self.opt, job)
@@ -451,7 +471,7 @@ class Window(QMainWindow, Listen):
         self.refresh_model()
         self.reset_states()
         self.status(tr("任务失败"), 0)
-        msg(self, text, tr("任务失败"))
+        msg(self, text, "任务失败")
 
     def completed(self, reply):
         self.update_controls()
@@ -467,7 +487,7 @@ class Window(QMainWindow, Listen):
             self.view.media.pause()
             self.listen(path)
             self.status(
-                tr("第 {n} 句  ·  正在试听", n=self.runner.job["index"] + 1)
+                tr("第 {n} 句  ·  正在试听", n=reply.get("index", self.timeline.current) + 1)
                 + (tr("  ·  建议复听") if count else ""),
                 100,
             )
@@ -486,7 +506,7 @@ class Window(QMainWindow, Listen):
     def closeEvent(self, e):
         if self.busy:
             if not self.runner.stopping and msg(
-                self, tr("已有任务正在进行，是否先取消？完成取消后可关闭窗口。"), tr("关闭"), True
+                self, tr("已有任务正在进行，是否先取消？完成取消后可关闭窗口。"), "关闭", True
             ):
                 self.cancel()
             e.ignore()

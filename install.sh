@@ -9,6 +9,8 @@ if [ "$#" -gt 1 ] || { [ "$#" = 1 ] && [ "$1" != '--cpu' ]; }; then echo '用法
 for exe in ffmpeg ffprobe sox; do
   command -v "$exe" >/dev/null || { echo "缺少 $exe，请先安装 README 列出的系统依赖。";exit 1; }
 done
+ffmpeg -hide_banner -encoders 2>/dev/null | grep -q '\blibx264\b' || { echo '当前 PATH 中的 ffmpeg 缺少 libx264 编码器（例如 Conda 精简版），请使用系统 apt 安装的完整 ffmpeg。';exit 1; }
+ffmpeg -hide_banner -filters 2>/dev/null | grep -q '\bass\b' || { echo '当前 PATH 中的 ffmpeg 缺少 ass 字幕滤镜，请使用系统 apt 安装的完整 ffmpeg。';exit 1; }
 if [ "$#" = 1 ]; then
   wheel=cpu; version=2.8.0
 else

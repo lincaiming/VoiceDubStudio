@@ -13,6 +13,19 @@ from pathlib import Path
 from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+_fallback_home = None
+
+
+def setUpModule():
+    global _fallback_home
+    if "DUBBING_HOME" not in os.environ:
+        _fallback_home = tempfile.TemporaryDirectory(prefix="vds-portable-")
+        os.environ["DUBBING_HOME"] = _fallback_home.name
+
+
+def tearDownModule():
+    if _fallback_home is not None:
+        _fallback_home.cleanup()
 
 
 class Response(io.BytesIO):
@@ -100,6 +113,9 @@ class PortableTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             w.engine_dir("bad")
         self.assertNotEqual(w.engine_dir("cpu"), w.engine_dir("cuda"))
+        cpu_dir = w.engine_dir("cpu", self.temp / "engines")
+        self.assertEqual(w.engine_dir("cpu", cpu_dir), cpu_dir)
+        self.assertEqual(w.engine_dir("cuda", cpu_dir), w.engine_dir("cuda", self.temp / "engines"))
 
     def test_python_network_guard(self):
         from voicedub.offline import _deny_outbound
@@ -165,7 +181,11 @@ with patch.object(resources,"BUNDLED",True), patch.object(window,"BUNDLED",True)
     with patch.object(w.runner,"start") as launch:
         w.prepare("full")
         launch.assert_not_called()
-    w.opt["source"]="ms"
+        w.opt["source"]="ms"
+        w.opt["device"]="cuda"
+        w.prepare("download")
+        launch.assert_not_called()
+        w.opt["device"]="cpu"
     with patch("shutil.disk_usage") as disk, patch.object(QProcess,"start") as run:
         disk.return_value.free = 50_000_000_000
         w.prepare("download")

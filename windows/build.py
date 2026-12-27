@@ -12,7 +12,7 @@ import sys
 import tarfile
 import tempfile
 import zipfile
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 
 WIN = Path(__file__).resolve().parent
 ROOT = WIN.parent
@@ -86,7 +86,11 @@ def unpack(pkg, kind, dest):
         # Qwen's optional 25 Hz tokenizer imports this wrapper at module import time.
         with tarfile.open(pkg) as z:
             for m in z:
+                if not m.isfile():
+                    continue
                 rel = m.name.partition("/")[2]
+                if PurePosixPath(rel).is_absolute() or ".." in PurePosixPath(rel).parts:
+                    raise ValueError(m.name)
                 if rel == "LICENSE":
                     out = dest / "licenses/pysox.txt"
                 elif rel.startswith("sox/") and rel.endswith(".py"):

@@ -214,6 +214,7 @@ def work(job, abort, synth=None, emit=lambda *args, **kw: None):
         return dict(
             path=str(dest),
             action=action,
+            index=span.indices.start,
             start=span.start,
             warnings=sum(bool(row[-1]) for row in report),
             count=len(report),

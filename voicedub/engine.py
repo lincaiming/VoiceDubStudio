@@ -29,10 +29,17 @@ def download_mb(device):
     return round(sum(size for size, _, _ in specs(device)) / 1e6)
 
 
-def engine_dir(device, directory=None):
+def _tag(device):
     key = hashlib.sha256("".join(sha for _, sha, _ in specs(device)).encode()).hexdigest()[:12]
+    return f"{device}-{key}"
+
+
+def engine_dir(device, directory=None):
     base = Path(directory or os.getenv("VDS_ENGINES") or HOME / "engines").expanduser().resolve()
-    return base / f"{device}-{key}"
+    name = _tag(device)
+    if base.name in (_tag("cpu"), _tag("cuda")):
+        base = base.parent
+    return base / name
 
 
 def installed(device, directory=None):

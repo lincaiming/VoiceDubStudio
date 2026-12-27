@@ -1,5 +1,6 @@
 """Offline integration tests use generated tones and color bars only."""
 
+import importlib
 import os
 import subprocess
 import sys
@@ -17,6 +18,9 @@ scratch = tempfile.TemporaryDirectory(prefix="vds-test-")
 os.environ["DUBBING_HOME"] = scratch.name
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+for _mod in ("voicedub.paths", "voicedub.library", "voicedub.engine", "voicedub.project", "voicedub.pipeline"):
+    if _mod in sys.modules:
+        importlib.reload(sys.modules[_mod])
 from voicedub import audio as r  # noqa: E402
 from voicedub import library, media, subtitles  # noqa: E402
 from voicedub import paths as c  # noqa: E402
@@ -81,6 +85,16 @@ def tearDownModule():
 
 class StudioTests(unittest.TestCase):
     def setUp(self):
+        from PyQt6.QtWidgets import QMessageBox
+
+        guard = patch.object(
+            QMessageBox,
+            "exec",
+            autospec=True,
+            side_effect=lambda box: self.fail(f"Unexpected modal message box: {box.text()}"),
+        )
+        guard.start()
+        self.addCleanup(guard.stop)
         self.video = c.HOME / "本地测试 [左] 甲.mp4"
         self.sub = self.video.with_suffix(".srt")
         self.rows = subtitles.parse(self.sub)
@@ -107,6 +121,11 @@ class StudioTests(unittest.TestCase):
         )
         self.assertEqual(subtitles.narration("长度是 2 米。"), "长度是两米。")
         self.assertEqual(subtitles.narration("第 2 次，1.08 秒。"), "第二次，一点零八秒。")
+        self.assertEqual(subtitles.narration("海拔 10000 米，销量 25000 台。"), "海拔一万米，销量二万五千台。")
+        self.assertEqual(subtitles.narration("共 20015 个，编号 10086。"), "共二万零一十五个，编号一零零八六。")
+        self.assertEqual(
+            subtitles.narration("买了 iPhone 15s 手机，面积 10m²。"), "买了 iPhone 15s 手机，面积 10m²。"
+        )
 
     def test_formats(self):
         self.assertEqual(self.rows[0].text, "今天 23°C。")
@@ -119,6 +138,15 @@ class StudioTests(unittest.TestCase):
         for codec in ["utf-16", "utf-8-sig", "gb18030"]:
             x.write_bytes(TEXT.encode(codec))
             self.assertEqual(subtitles.parse(x), self.rows)
+        x.write_text(
+            "1\n00:00:00,100 --> 00:00:00,500\n{\\an8}\n\n2\n00:00:00,600 --> 00:00:01,500\n有效字幕\n",
+            encoding="utf-8",
+        )
+        parsed = subtitles.parse(x)
+        self.assertEqual([cue.text for cue in parsed], ["有效字幕"])
+        x.write_text("1\n00:00:00,100 --> 00:00:00,500\n<i> </i>\n", encoding="utf-8")
+        with self.assertRaises(ValueError):
+            subtitles.parse(x)
 
     def test_invalid_timing(self):
         with self.assertRaises(ValueError):
@@ -225,6 +253,15 @@ class StudioTests(unittest.TestCase):
         )
         self.assertGreater(max(raster), 180)
         self.assertEqual((media.probe(burn)["w"], media.probe(burn)["h"]), (360, 640))
+        self.assertTrue(media._rotated({"side_data_list": [{"rotation": -90}]}))
+        self.assertTrue(media._rotated({"tags": {"rotate": "270"}}))
+        self.assertFalse(media._rotated({"tags": {"rotate": "180"}}))
+        rotated = c.HOME / "rotated.mp4"
+        try:
+            media.run(["ffmpeg", "-v", "error", "-display_rotation", "90", "-i", self.video, "-c", "copy", rotated])
+        except RuntimeError:
+            media.run(["ffmpeg", "-v", "error", "-i", self.video, "-c", "copy", "-metadata:s:v:0", "rotate=90", rotated])
+        self.assertEqual((media.probe(rotated)["w"], media.probe(rotated)["h"]), (640, 360))
 
     def test_preview_redo_resume(self):
         self.render("keep", "preview")
@@ -525,6 +562,10 @@ class StudioTests(unittest.TestCase):
         self.assertEqual(win.project.rows[0].spoken, "第一句。")
         self.assertEqual(win.opt["voice"], self.v["id"])
         self.assertEqual(win.opt["size"], "1.7B")
+        fresh = Window(restore=False)
+        self.assertIsNone(fresh.project.video)
+        self.assertEqual(fresh.timeline.table.rowCount(), 0)
+        fresh.close()
         d = VoiceDialog(win, self.v["id"])
         self.assertEqual(d.name.text(), self.v["name"])
         d.new()

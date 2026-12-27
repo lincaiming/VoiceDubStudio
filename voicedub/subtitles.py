@@ -35,25 +35,32 @@ def timecode(t):
 DIGITS = "零一二三四五六七八九"
 
 
-def zh_num(num):
+def _zh_4(whole, lead=False, zero=False):
+    s = ""
+    for i, n in enumerate(whole):
+        k = len(whole) - i - 1
+        if n == "0":
+            zero = True
+            continue
+        if zero and (s or lead):
+            s += "零"
+        zero = False
+        if not (k == 1 and n == "1" and not (s or lead)):
+            s += DIGITS[int(n)]
+        s += ("", "十", "百", "千")[k]
+    return s
+
+
+def zh_num(num, cardinal=False):
     parts = num.split(".")
     whole = parts[0]
-    if len(whole) > 4 or whole.startswith("0"):
+    if whole.startswith("0") or len(whole) > (8 if cardinal else 4):
         s = "".join(DIGITS[int(n)] for n in whole)
+    elif len(whole) > 4:
+        high, low = whole[:-4], whole[-4:]
+        s = _zh_4(high) + "万" + _zh_4(low, lead=True, zero=high[-1] == "0")
     else:
-        s = ""
-        zero = False
-        for i, n in enumerate(whole):
-            k = len(whole) - i - 1
-            if n == "0":
-                zero = True
-                continue
-            if zero and s:
-                s += "零"
-            zero = False
-            if not (k == 1 and n == "1" and not s):
-                s += DIGITS[int(n)]
-            s += ("", "十", "百", "千")[k]
+        s = _zh_4(whole)
     return s + ("点" + "".join(DIGITS[int(n)] for n in parts[1]) if len(parts) > 1 else "")
 
 
@@ -83,7 +90,10 @@ UNITS = {
 NUM = re.compile(
     r"(?<![A-Za-z0-9_.])([±+\-−]?)(\d+(?:\.\d+)?)(?:\s*("
     + "|".join(map(re.escape, UNITS))
-    + r")(?![a-zA-Z]))?"
+    + r")(?![A-Za-z0-9²³°/]))?"
+)
+QUANTIFIERS = re.compile(
+    r"\s*(?:米|毫米|厘米|公里|千米|次|秒|个|分钟|小时|天|月|日|段|条|组|台|人|元|块|万|亿|吨|克|千克|公斤|升|毫升|帧|瓦|倍|层)"
 )
 
 
@@ -98,15 +108,23 @@ def narration(text):
         sign, n, u = m.groups()
         if not u and m.end() < len(m.string) and m.string[m.end()].isascii() and m.string[m.end()].isalpha():
             return m[0]
+        if (
+            u in ("s", "m")
+            and not sign
+            and not m[0][-2].isspace()
+            and re.search(r"[A-Za-z][ -]$", m.string[: m.start()])
+        ):
+            return m[0]
         if not u and m.end() < len(m.string) and m.string[m.end()] == "年" and len(n) == 4:
             return "".join(DIGITS[int(i)] for i in n)
-        word = zh_num(n)
+        after = m.string[m.end() :]
+        word = zh_num(n, cardinal=bool(u or "." in n or QUANTIFIERS.match(after)))
         unit = UNITS.get(u, "")
         if (
             n == "2"
             and (
                 unit in ("米", "秒", "毫米", "厘米", "公里")
-                or re.match(r"\s*(?:米|毫米|厘米|公里|次|秒|个|分钟|段|条|组)", m.string[m.end() :])
+                or re.match(r"\s*(?:米|毫米|厘米|公里|次|秒|个|分钟|段|条|组)", after)
             )
             and not m.string[: m.start()].rstrip().endswith("第")
         ):
@@ -146,6 +164,8 @@ def parse(path):
         if "-->" in t:
             raise ValueError(tr("第 {n} 段疑似缺少分隔空行。", n=n))
         t = html.unescape(re.sub(r"<(?:/?[A-Za-z][^>]*|\d{2}:[^>]+)>|\{\\[^}]*\}", "", t)).strip()
+        if not t:
+            continue
         out.append(Cue(a, b, t, narration(t)))
     validate(out)
     return out

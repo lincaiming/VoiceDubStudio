@@ -180,7 +180,6 @@ EN = {
     "使用此音色": "Use this voice",
     "已在本机保存参考音频和原文，可供两个模型复用。删除会一并清除该音色的缓存和试听文件，已导出的成片保留。": "Both models can use the local audio and transcript. Deleting the voice also clears its cache and previews. Exported videos are kept.",
     "选择录音": "Choose a recording",
-    "录音 (*.wav *.mp3 *.m4a *.flac *.ogg *.opus *.aac);;所有文件 (*)": "Audio (*.wav *.mp3 *.m4a *.flac *.ogg *.opus *.aac);;All files (*)",
     "删除“{name}”的本地参考副本、分句缓存和试听文件？原始录音与已导出的成片将保留。": "Delete the local reference, cached speech and previews for “{name}”? The original recording and exports will be kept.",
     "请先选择参考录音。": "Choose a reference recording first.",
     "配音设置": "Dubbing settings",

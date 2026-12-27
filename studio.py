@@ -36,9 +36,9 @@ def main():
     if not lock.tryLock(50):
         msg(None, tr("配音工作台已打开，请切换到原窗口。"))
         return
-    w = Window()
-    w.show()
     files = [Path(a).resolve() for a in sys.argv[1:] if Path(a).is_file()]
+    w = Window(restore=not files)
+    w.show()
     if files:
         w.import_paths(files)
     sys.exit(app.exec())
