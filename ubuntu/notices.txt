@@ -1,4 +1,4 @@
-VoiceDubStudio 1.2.0 | Ubuntu x86-64 portable distribution
+VoiceDubStudio | Ubuntu x86-64 portable distribution
 Project and corresponding application sources
 https://github.com/lincaiming/VoiceDubStudio
 The app folder contains the Python sources, native launcher source and build scripts.

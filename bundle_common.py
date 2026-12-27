@@ -4,23 +4,64 @@ import hashlib
 import shutil
 import time
 import urllib.request
+import zipfile
+from pathlib import Path
 
+from voicedub import __version__
+
+ROOT = Path(__file__).resolve().parent
+VERSION = __version__
 APP_FILES = (
-    "core.py",
-    "dialogs.py",
-    "offline.py",
-    "render.py",
     "studio.py",
+    "worker.py",
+    "portable_boot.py",
     "style.qss",
     "icon.svg",
-    "ui_parts.py",
-    "voicesynth.py",
-    "portable_engine.py",
-    "worker.py",
     "bundle_common.py",
-    "portable_boot.py",
-    "tests/test_studio.py",
+    "README.md",
+    "ARCHITECTURE.md",
+    "voicedub/__init__.py",
+    "voicedub/audio.py",
+    "voicedub/engine.py",
+    "voicedub/english.py",
+    "voicedub/i18n.py",
+    "voicedub/library.py",
+    "voicedub/media.py",
+    "voicedub/models.py",
+    "voicedub/offline.py",
+    "voicedub/paths.py",
+    "voicedub/pipeline.py",
+    "voicedub/project.py",
+    "voicedub/qwen.py",
+    "voicedub/resources.py",
+    "voicedub/subtitles.py",
+    "voicedub/ui/__init__.py",
+    "voicedub/ui/dialogs.py",
+    "voicedub/ui/layout.py",
+    "voicedub/ui/player.py",
+    "voicedub/ui/runner.py",
+    "voicedub/ui/theme.py",
+    "voicedub/ui/timeline.py",
+    "voicedub/ui/widgets.py",
+    "voicedub/ui/window.py",
     "tests/test_portable.py",
+    "tests/test_studio.py",
+    "tests/verify_inference.py",
+    "ubuntu/build.py",
+    "ubuntu/desktop.lock",
+    "ubuntu/engine.lock",
+    "ubuntu/launcher.c",
+    "ubuntu/notices.txt",
+    "ubuntu/quickstart.txt",
+    "windows/app.ico",
+    "windows/app.manifest",
+    "windows/build.py",
+    "windows/desktop.lock",
+    "windows/engine.lock",
+    "windows/launcher.c",
+    "windows/launcher.rc",
+    "windows/notices.txt",
+    "windows/quickstart.txt",
 )
 QT_MODULES = ("Core", "Gui", "Widgets", "Network", "Multimedia", "Svg", "OpenGL", "Concurrent", "Xml")
 
@@ -46,3 +87,36 @@ def get_package(cache, url, size, expected):
             if i == 2:
                 raise
             time.sleep(2)
+
+
+def app_sources():
+    """All portable downloads use the same app/ payload, independent of the OS."""
+    for name in APP_FILES:
+        source = ROOT / name
+        if source.is_symlink() or not source.is_file():
+            raise ValueError(name)
+        yield source, name
+
+
+def copy_app(dest):
+    for source, name in app_sources():
+        out = dest / name
+        out.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copyfile(source, out)
+
+
+def pack_app(folder):
+    folder.mkdir(parents=True, exist_ok=True)
+    out = folder / f"VoiceDubStudio-{VERSION}-App.zip"
+    with zipfile.ZipFile(out, "x", compression=zipfile.ZIP_DEFLATED) as package:
+        for source, name in app_sources():
+            package.write(source, "app/" + name)
+    with zipfile.ZipFile(out) as package:
+        if package.testzip() or len(package.namelist()) != len(set(APP_FILES)):
+            raise ValueError("Invalid application package")
+    out.with_suffix(".zip.sha256").write_text(files_digest(out) + "  " + out.name + "\n", encoding="ascii")
+    print(out, out.stat().st_size)
+
+
+if __name__ == "__main__":
+    pack_app(ROOT / "dist")

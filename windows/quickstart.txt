@@ -1,5 +1,9 @@
-VoiceDubStudio 1.2.0    Windows 10 / 11 x64
+VoiceDubStudio    Windows 10 / 11 x64
 ────────────────────────────
+窗口顶部可选择颜色主题和界面语言，设置会在下次打开时恢复。
+Choose English at the top of the window. This changes the interface only. Speech stays in Mandarin.
+可在设置中指定引擎与模型的存储目录。旧版的升级说明见 app/README.md。
+
 1. 将压缩包全部解压到本机，双击 VoiceDubStudio.exe。保留 app、runtime、media 等文件夹。
 2. 在「音色库」选择本人或已获授权的录音，填入对应原文，点击「保存并使用」。推荐 6～15 秒干净的单人语音。
 3. 拖入一段视频和对应的 SRT / VTT 字幕。视频已有可见字幕时，选择「画面已有字幕」。
@@ -11,7 +15,7 @@ VoiceDubStudio 1.2.0    Windows 10 / 11 x64
 CPU 引擎约 377 MB，NVIDIA 引擎约 3.05 GB，0.6B 模型约 2.52 GB，1.7B 模型约 4.54 GB。
 显卡建议使用较新的 NVIDIA 驱动。没有 NVIDIA 显卡可选 CPU，速度较慢。建议系统盘预留 20 GB。
 权重默认从魔搭获取，也可选择 Hugging Face。引擎来自 PyPI 或 PyTorch，切换模型来源只影响权重。
-准备完成后可以在设置选择「仅使用本地权重」，无需再次下载同一引擎和模型。
+准备完成后可以在设置选择「仅使用本地资源」，无需再次下载同一引擎和模型。
 若下载被中断，重新执行原操作会检查已下载的引擎文件并重试。
 
 本地文件

@@ -1,20 +1,38 @@
 # VoiceDubStudio
 
-**[v1.2.0 双平台免安装版](https://github.com/lincaiming/VoiceDubStudio/releases/tag/v1.2.0)**　[全部版本](https://github.com/lincaiming/VoiceDubStudio/releases)
+**[v1.3.0 双平台免安装版](https://github.com/lincaiming/VoiceDubStudio/releases/tag/v1.3.0)**　[全部版本](https://github.com/lincaiming/VoiceDubStudio/releases)
 
 | 电脑系统 | 直接下载 | 解压后双击 |
 | --- | --- | --- |
-| Windows 10 1809 及以上或 Windows 11，x64 | [VoiceDubStudio-1.2.0-Win64.zip](https://github.com/lincaiming/VoiceDubStudio/releases/download/v1.2.0/VoiceDubStudio-1.2.0-Win64.zip) · 136 MiB · [校验](https://github.com/lincaiming/VoiceDubStudio/releases/download/v1.2.0/VoiceDubStudio-1.2.0-Win64.zip.sha256) | `VoiceDubStudio.exe` |
-| Ubuntu 22.04 桌面版，x86_64 | [VoiceDubStudio-1.2.0-Ubuntu22.04-x86_64.tar.gz](https://github.com/lincaiming/VoiceDubStudio/releases/download/v1.2.0/VoiceDubStudio-1.2.0-Ubuntu22.04-x86_64.tar.gz) · 156 MiB · [校验](https://github.com/lincaiming/VoiceDubStudio/releases/download/v1.2.0/VoiceDubStudio-1.2.0-Ubuntu22.04-x86_64.tar.gz.sha256) | `VoiceDubStudio` |
+| Windows 10 1809 及以上或 Windows 11，x64 | [VoiceDubStudio-1.3.0-Win64.zip](https://github.com/lincaiming/VoiceDubStudio/releases/download/v1.3.0/VoiceDubStudio-1.3.0-Win64.zip) · 136 MiB · [校验](https://github.com/lincaiming/VoiceDubStudio/releases/download/v1.3.0/VoiceDubStudio-1.3.0-Win64.zip.sha256) | `VoiceDubStudio.exe` |
+| Ubuntu 22.04 桌面版，x86_64 | [VoiceDubStudio-1.3.0-Ubuntu22.04-x86_64.tar.gz](https://github.com/lincaiming/VoiceDubStudio/releases/download/v1.3.0/VoiceDubStudio-1.3.0-Ubuntu22.04-x86_64.tar.gz) · 156 MiB · [校验](https://github.com/lincaiming/VoiceDubStudio/releases/download/v1.3.0/VoiceDubStudio-1.3.0-Ubuntu22.04-x86_64.tar.gz.sha256) | `VoiceDubStudio` |
 
 两个版本都能以普通用户身份启动。压缩包包含独立的 Python 3.12、PyQt6、FFmpeg 和 FFprobe。无需安装应用、配置环境、输入命令或使用管理员权限。
 
 **一段录音保存一次，一集视频导入一次。** 选择本地音色，把视频与带时间轴的字幕拖入窗口，点击「一键合成」即可导出普通话配音视频。支持 0.6B 与 1.7B 切换、按句对时、试听片头、单句重配和续做。
 
+## 主题与语言
+
+右上角有两个下拉框，分别用于选择颜色主题和界面语言。默认使用石墨青绿和简体中文。可选石墨青绿、雾白青绿、黑曜紫、瓷白蓝、炭金色，也可跟随系统。系统未提供深浅偏好时使用石墨青绿。
+
+主题可以随时切换，任务运行时暂时锁定语言。空闲时切换简体中文或 English 立即生效，下次打开自动恢复。界面语言不改变普通话合成、字幕原文、用户命名或已保存的朗读稿。系统文件选择框遵循操作系统语言。
+
+**English** · Extract the full archive for your operating system and start VoiceDubStudio. Select English in the top bar. Add an authorized voice sample and its transcript under Voices. Import a video and timed SRT or VTT subtitles. Choose Preview intro, then Dub & export. Voice synthesis stays in Mandarin.
+
+## 已有 v1.2.0 免安装版
+
+两个平台可以共用 [VoiceDubStudio-1.3.0-App.zip](https://github.com/lincaiming/VoiceDubStudio/releases/download/v1.3.0/VoiceDubStudio-1.3.0-App.zip) · [校验](https://github.com/lincaiming/VoiceDubStudio/releases/download/v1.3.0/VoiceDubStudio-1.3.0-App.zip.sha256)。这个小包只包含应用文件，首次使用请下载上表中的完整包。
+
+1. 退出程序，将启动程序旁的 `app` 文件夹改名为 `app.previous` 备份。已有同名备份时请另取名字。
+2. 把更新包里的 `app` 文件夹放回原位置。确认 `app/studio.py` 存在，避免多套一层目录。保留 `runtime`、`media` 和其他所有文件。
+3. 双击原启动程序，核对窗口顶部为 v1.3.0。要回退时，先退出，移走新版 `app`，将备份改回 `app`。升级不移动音色、引擎和模型。
+
+设置里可以分别指定引擎根目录和模型目录。更改路径不会搬移文件。迁移资源时请先退出软件，复制完整目录后在设置中选中副本，确认“资源已就绪”再处理原目录。引擎只在相同操作系统和兼容的运行环境中复用。
+
 ## 解压即用
 
 1. Windows 右键 ZIP 选择「全部提取」。Ubuntu 用自带的归档管理器将 tar.gz 解压到主目录。打开解压后的文件夹，双击表格中的程序。请保留旁边的所有文件和子目录。GitHub 的 Code 和 Source code 按钮用于下载开发源码。
-2. 打开界面、导入素材、保存音色、编辑字幕和预览原片均可断网使用。首次配音时，程序会提示下载所选设备的推理引擎和缺少的模型。点击确认后自动下载并继续任务。准备好后可选「仅使用本地权重」离线配音。
+2. 打开界面、导入素材、保存音色、编辑字幕和预览原片均可断网使用。首次配音时，程序会提示下载所选设备的推理引擎和缺少的模型。点击确认后自动下载并继续任务。准备好后可选「仅使用本地资源」离线配音。
 3. 新版本解压到新文件夹即可。音色、引擎、已下载模型保存在用户目录。同一用户的已有资源会继续使用。分享软件请转发原始压缩包，不要转发自己的数据目录。
 
 | 首次使用时按需下载 | Windows | Ubuntu 22.04 |
@@ -36,8 +54,8 @@
 ## 首次使用
 
 1. 打开「音色库」，选择 6～15 秒清晰的单人录音，填写名称与录音逐字稿。录音旁如有同名 UTF-8 TXT 会预填文字。长录音可以指定起点和长度，截取 3～30 秒。试听后点击「保存并使用」。本地保存的是参考音频副本与对应原文，无需训练。
-2. 从「设置」选择模型目录。已有完整权重可直接选取上一级目录或官方命名的模型子目录。首次使用缺失的模型时，应用从魔搭或 Hugging Face 下载。也可以提前下载后切换为「仅使用本地权重」。
-3. 将一个视频和一份 SRT 或 VTT 拖到窗口。只拖视频时会查找同目录、同名的字幕；也可以分别选择两个文件。包含一套素材的文件夹支持整体拖入，若有一个参考音频，同时会打开音色保存对话框。
+2. 从「设置」选择模型目录。已有完整权重可直接选取上一级目录或官方命名的模型子目录。首次使用缺失的模型时，应用从魔搭或 Hugging Face 下载。也可以提前下载后切换为「仅使用本地资源」。
+3. 将一个视频和一份 SRT 或 VTT 拖到窗口。只拖视频时会查找同目录、同名的字幕，也可以分别选择两个文件。包含一套素材的文件夹支持整体拖入，若有一个参考音频，同时会打开音色保存对话框。
 4. 选择字幕方式和输出目录，先「试听片头」，确认后点击「一键合成」。以后会保留音色、模型、字幕方式和输出目录。选择新视频时请确认字幕匹配。
 
 | 模型 | 用法 | 权重大小 |
@@ -74,7 +92,11 @@ Windows 数据目录为 `%LOCALAPPDATA%\VoiceDubStudio`。Ubuntu 默认数据目
 - 请仅处理本人或已获授权的录音，确认公开传播权限，按照发布平台要求标识合成内容。不要提交音色、项目、模型权重或私人素材到仓库。
 - 只从可信来源导入本地媒体和模型。若遇到 CUDA 显存不足，请释放其他任务的显存或切换到 0.6B。
 
-## 版本验证
+## 验证与维护
+
+[架构与模块分工](ARCHITECTURE.md) · [桌面构建与验证记录](https://github.com/lincaiming/VoiceDubStudio/actions/workflows/portable.yml)
+
+### 上一版验证记录
 
 [查看 v1.2.0 测试记录](https://github.com/lincaiming/VoiceDubStudio/actions/runs/52107749529)
 

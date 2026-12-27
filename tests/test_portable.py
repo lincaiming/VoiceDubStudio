@@ -27,7 +27,7 @@ class Response(io.BytesIO):
 class PortableTests(unittest.TestCase):
     def setUp(self):
         # Load modules only after test_studio has had a chance to set its temporary data path.
-        import portable_engine
+        from voicedub import engine as portable_engine
 
         self.engine = portable_engine
         temp = tempfile.TemporaryDirectory(prefix="VDS 中文 ")
@@ -102,7 +102,7 @@ class PortableTests(unittest.TestCase):
         self.assertNotEqual(w.engine_dir("cpu"), w.engine_dir("cuda"))
 
     def test_python_network_guard(self):
-        from offline import _deny_outbound
+        from voicedub.offline import _deny_outbound
 
         for family in (socket.AF_INET, socket.AF_INET6):
             with self.assertRaises(PermissionError):
@@ -112,7 +112,7 @@ class PortableTests(unittest.TestCase):
         _deny_outbound("open", ())
 
     def test_bundle_paths(self):
-        import core
+        from voicedub import paths as core
 
         for win in (False, True):
             with (
@@ -149,26 +149,28 @@ class PortableTests(unittest.TestCase):
         self.assertFalse(os.access(self.temp / "pkg/example.txt", os.X_OK))
 
     def test_setup_does_not_read_user_projects(self):
-        import core
+        from voicedub import paths as core
 
         program = """import os
 import studio
+from voicedub import resources
+from voicedub.ui import window
 from unittest.mock import patch
 from PyQt6.QtCore import QProcess
 app=studio.app_create()
-with patch.object(studio,"BUNDLED",True), patch.object(studio,"device_label",return_value=None), patch.object(studio,"msg",return_value=True):
+with patch.object(resources,"BUNDLED",True), patch.object(window,"BUNDLED",True), patch.object(window,"device_label",return_value=None), patch.object(window,"msg",return_value=True):
     w=studio.Window()
     assert w.opt["device"]=="cpu"
     w.opt["source"]="offline"
-    with patch.object(w,"launch") as launch:
+    with patch.object(w.runner,"start") as launch:
         w.prepare("full")
         launch.assert_not_called()
     w.opt["source"]="ms"
     with patch.object(QProcess,"start") as run:
         w.prepare("download")
         args=run.call_args.args[1]
-        assert args[-2:]==["setup","cpu"] and w.jobfile is None and not list((studio.HOME/"jobs").iterdir())
-        w.busy=False
+        assert args[-2:]==["setup","cpu"] and w.runner.jobfile is None and not list((studio.HOME/"jobs").iterdir())
+        w.runner.process=None
     w.close()
 """
         subprocess.run(

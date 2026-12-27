@@ -6,11 +6,13 @@ import os
 import socket
 import sys
 
+from .i18n import tr
+
 
 def _deny_outbound(event, args):
     if event == "socket.__new__":
         if args[1] in (socket.AF_INET, socket.AF_INET6):
-            raise PermissionError("配音期间已关闭 Python 网络连接。")
+            raise PermissionError(tr("配音期间已关闭 Python 网络连接。"))
     elif event in (
         "socket.getaddrinfo",
         "socket.gethostbyname",
@@ -19,14 +21,14 @@ def _deny_outbound(event, args):
         "socket.sendto",
         "socket.sendmsg",
     ):
-        raise PermissionError("配音期间已关闭 Python 网络连接。")
+        raise PermissionError(tr("配音期间已关闭 Python 网络连接。"))
 
 
 def isolate():
     if sys.platform not in ("linux", "win32"):
-        raise RuntimeError("当前系统不支持此配音引擎。")
+        raise RuntimeError(tr("当前系统不支持此配音引擎。"))
     if "torch" in sys.modules or "onnxruntime" in sys.modules:
-        raise RuntimeError("必须先完成离线限制，再导入模型。")
+        raise RuntimeError(tr("必须先完成离线限制，再导入模型。"))
     os.environ.update(
         HF_HUB_OFFLINE="1",
         TRANSFORMERS_OFFLINE="1",
@@ -45,11 +47,11 @@ def isolate():
             socket.socket(socket.AF_INET).close()
         except PermissionError:
             return
-        raise RuntimeError("Python 离线保护未生效，已停止合成。")
+        raise RuntimeError(tr("Python 离线保护未生效，已停止合成。"))
     try:
         lib = c.CDLL("libseccomp.so.2")
     except OSError as e:
-        raise RuntimeError("缺少 libseccomp2，无法隔离网络，已停止合成。") from e
+        raise RuntimeError(tr("缺少 libseccomp2，无法隔离网络，已停止合成。")) from e
 
     class Condition(c.Structure):
         _fields_ = [("arg", c.c_uint), ("op", c.c_int), ("a", c.c_uint64), ("b", c.c_uint64)]
@@ -66,11 +68,11 @@ def isolate():
     deny = 0x50000 | errno.EPERM
     ctx = lib.seccomp_init(allow)
     if not ctx:
-        raise RuntimeError("无法初始化离线保护。")
+        raise RuntimeError(tr("无法初始化离线保护。"))
 
     def check(rc):
         if rc < 0:
-            raise RuntimeError("离线保护不可用，已停止处理录音。" + os.strerror(-rc))
+            raise RuntimeError(tr("离线保护不可用，已停止处理录音。") + os.strerror(-rc))
 
     try:
         # SCMP_CMP_NE = 1. Only AF_UNIX can be opened by this process and its children.
@@ -90,4 +92,4 @@ def isolate():
         except PermissionError:
             continue
         s.close()
-        raise RuntimeError("离线保护未生效，已停止合成。")
+        raise RuntimeError(tr("离线保护未生效，已停止合成。"))

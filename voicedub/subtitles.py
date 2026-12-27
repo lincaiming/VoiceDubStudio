@@ -1,0 +1,185 @@
+"""SRT/VTT parsing, Chinese reading rules and timeline validation, in milliseconds."""
+
+import html
+import re
+from dataclasses import dataclass
+from pathlib import Path
+
+from .i18n import tr
+
+
+@dataclass
+class Cue:
+    start: int
+    end: int
+    text: str
+    spoken: str
+
+    @property
+    def duration(self):
+        return self.end - self.start
+
+
+def stamp(ms, short=False):
+    s, frac = divmod(max(int(ms), 0), 1000)
+    h, s = divmod(s, 3600)
+    m, s = divmod(s, 60)
+    return (f"{h:02}:" if h or not short else "") + f"{m:02}:{s:02}" + ("" if short else f",{frac:03}")
+
+
+def timecode(t):
+    h, m, s, frac = re.match(r"^(?:(\d+):)?([0-5]\d):([0-5]\d)[.,](\d{1,3})$", t).groups()
+    return ((int(h or 0) * 60 + int(m)) * 60 + int(s)) * 1000 + int(frac.ljust(3, "0"))
+
+
+DIGITS = "零一二三四五六七八九"
+
+
+def zh_num(num):
+    parts = num.split(".")
+    whole = parts[0]
+    if len(whole) > 4 or whole.startswith("0"):
+        s = "".join(DIGITS[int(n)] for n in whole)
+    else:
+        s = ""
+        zero = False
+        for i, n in enumerate(whole):
+            k = len(whole) - i - 1
+            if n == "0":
+                zero = True
+                continue
+            if zero and s:
+                s += "零"
+            zero = False
+            if not (k == 1 and n == "1" and not s):
+                s += DIGITS[int(n)]
+            s += ("", "十", "百", "千")[k]
+    return s + ("点" + "".join(DIGITS[int(n)] for n in parts[1]) if len(parts) > 1 else "")
+
+
+UNITS = {
+    "km/h": "公里每小时",
+    "m/s": "米每秒",
+    "mm": "毫米",
+    "cm": "厘米",
+    "km": "公里",
+    "m": "米",
+    "kHz": "千赫兹",
+    "Hz": "赫兹",
+    "GHz": "吉赫兹",
+    "MHz": "兆赫兹",
+    "μs": "微秒",
+    "µs": "微秒",
+    "us": "微秒",
+    "ms": "毫秒",
+    "s": "秒",
+    "°C": "摄氏度",
+    "℃": "摄氏度",
+    "°": "度",
+    "dB": "分贝",
+    "%": "%",
+    "％": "%",
+}
+NUM = re.compile(
+    r"(?<![A-Za-z0-9_.])([±+\-−]?)(\d+(?:\.\d+)?)(?:\s*("
+    + "|".join(map(re.escape, UNITS))
+    + r")(?![a-zA-Z]))?"
+)
+
+
+def narration(text):
+    text = "，".join(line.strip() for line in text.splitlines() if line.strip())
+    text = re.sub(r"([。？！、，,.!?；：])，", r"\1", text)
+    if not re.search("[一-鿿]", text):
+        return text
+    text = re.sub(r"(?<=\d)\s*[-–—~～]\s*(?=\d)", "到", text)
+
+    def convert(m):
+        sign, n, u = m.groups()
+        if not u and m.end() < len(m.string) and m.string[m.end()].isascii() and m.string[m.end()].isalpha():
+            return m[0]
+        if not u and m.end() < len(m.string) and m.string[m.end()] == "年" and len(n) == 4:
+            return "".join(DIGITS[int(i)] for i in n)
+        word = zh_num(n)
+        unit = UNITS.get(u, "")
+        if (
+            n == "2"
+            and (
+                unit in ("米", "秒", "毫米", "厘米", "公里")
+                or re.match(r"\s*(?:米|毫米|厘米|公里|次|秒|个|分钟|段|条|组)", m.string[m.end() :])
+            )
+            and not m.string[: m.start()].rstrip().endswith("第")
+        ):
+            word = "两"
+        value = "百分之" + word if unit == "%" else word + unit
+        return {"±": "正负", "-": "负", "−": "负", "+": "正", "": ""}[sign] + value
+
+    text = NUM.sub(convert, text)
+    return re.sub(r"(?<=[一-鿿])\s+(?=[一-鿿，。！？、：；])", "", text)
+
+
+def parse(path):
+    raw = Path(path).read_bytes()
+    if raw.startswith((bytes.fromhex("fffe"), bytes.fromhex("feff"))):
+        s = raw.decode("utf-16")
+    else:
+        try:
+            s = raw.decode("utf-8-sig")
+        except UnicodeDecodeError:
+            s = raw.decode("gb18030")
+    blocks = re.split(r"\n[ \t]*\n+", s.replace("\r\n", "\n").replace("\r", "\n").strip())
+    out = []
+    for n, block in enumerate(blocks, 1):
+        lines = block.strip().splitlines()
+        if not lines or re.match(r"^(WEBVTT|NOTE|STYLE|REGION)(?:\s|$)", lines[0]):
+            continue
+        i = 0 if "-->" in lines[0] else 1
+        if len(lines) <= i or "-->" not in lines[i]:
+            raise ValueError(tr("第 {n} 段缺少字幕起止时间。", n=n))
+        try:
+            begin, finish = lines[i].split("-->")
+            a = timecode(begin.strip())
+            b = timecode(finish.strip().split()[0])
+        except (AttributeError, ValueError, IndexError):
+            raise ValueError(tr("第 {n} 段时间格式有误。", n=n)) from None
+        t = "\n".join(x.strip() for x in lines[i + 1 :])
+        if "-->" in t:
+            raise ValueError(tr("第 {n} 段疑似缺少分隔空行。", n=n))
+        t = html.unescape(re.sub(r"<(?:/?[A-Za-z][^>]*|\d{2}:[^>]+)>|\{\\[^}]*\}", "", t)).strip()
+        out.append(Cue(a, b, t, narration(t)))
+    validate(out)
+    return out
+
+
+def validate(rows, duration=None):
+    if not rows:
+        raise ValueError(tr("未读到有效字幕。"))
+    last = 0
+    for i, c in enumerate(rows, 1):
+        if c.start < last:
+            raise ValueError(tr("第 {i} 句与前句重叠或顺序有误，请调整时间轴。", i=i))
+        if c.end <= c.start:
+            raise ValueError(tr("第 {i} 句结束时间须晚于开始时间。", i=i))
+        if not c.text.strip() or not c.spoken.strip():
+            raise ValueError(tr("第 {i} 句缺少文字。", i=i))
+        if duration is not None and c.end > duration:
+            raise ValueError(
+                tr("第 {i} 句超出视频 {seconds:.3f} 秒，请调整字幕。", i=i, seconds=(c.end - duration) / 1000)
+            )
+        last = c.end
+
+
+def srt(rows):
+    return (
+        "\n\n".join(f"{i}\n{stamp(c.start)} --> {stamp(c.end)}\n{c.text}" for i, c in enumerate(rows, 1))
+        + "\n"
+    )
+
+
+def validate_for_speech(rows, duration):
+    validate(rows, duration)
+    for i, cue in enumerate(rows, 1):
+        if cue.duration < 100:
+            raise ValueError(tr("第 {i} 句的时间不足 0.1 秒。", i=i))
+        if len(cue.spoken) > 400:
+            raise ValueError(tr("第 {i} 句超过 400 字，请拆成多条字幕。", i=i))

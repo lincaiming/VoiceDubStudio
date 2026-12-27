@@ -12,12 +12,11 @@ from pathlib import Path, PurePosixPath
 UBUNTU = Path(__file__).resolve().parent
 ROOT = UBUNTU.parent
 sys.path.insert(0, str(ROOT))
-from bundle_common import APP_FILES, QT_MODULES, files_digest, get_package  # noqa: E402
+from bundle_common import QT_MODULES, VERSION, copy_app, files_digest, get_package  # noqa: E402
 
 NAME = "VoiceDubStudio"
-ARCHIVE = "VoiceDubStudio-1.2.0-Ubuntu22.04-x86_64.tar.gz"
+ARCHIVE = f"VoiceDubStudio-{VERSION}-Ubuntu22.04-x86_64.tar.gz"
 SITE = "runtime/lib/python3.12/site-packages"
-SOURCES = ("launcher.c", "engine.lock", "desktop.lock", "build.py", "notices.txt", "quickstart.txt")
 # These small XCB helpers are often missing on a fresh GNOME desktop.
 XCB = {
     "libbz2-1.0": "libbz2.so.1",
@@ -178,10 +177,7 @@ def build(dest, cache):
         kind, size, sha, url = row.split()
         unpack(kind, get_package(cache, url, int(size), sha), dest)
     desktop_helpers(dest)
-    for name in (*APP_FILES, "README.md", "tests/verify_inference.py", *("ubuntu/" + p for p in SOURCES)):
-        out = dest / "app" / name
-        out.parent.mkdir(parents=True, exist_ok=True)
-        shutil.copyfile(ROOT / name, out)
+    copy_app(dest / "app")
     shutil.copyfile(UBUNTU / "quickstart.txt", dest / "使用说明.txt")
     shutil.copyfile(UBUNTU / "notices.txt", dest / "licenses/ThirdParty.txt")
     for f in (NAME, "media/ffmpeg", "media/ffprobe", "runtime/bin/python3.12"):

@@ -1,0 +1,283 @@
+"""Process-local FFmpeg commands, media probing and MP4 export."""
+
+import json
+import shutil
+import subprocess as sp
+import time
+import unicodedata
+from pathlib import Path
+
+from .i18n import tr
+from .paths import BUNDLED, FONT, NO_CONSOLE, ROOT, WINDOWS, executable
+from .subtitles import srt
+
+
+def run(cmd, **kwargs):
+    r = sp.run(
+        [executable(str(cmd[0])), *map(str, cmd[1:])],
+        creationflags=NO_CONSOLE,
+        stdin=sp.DEVNULL if "input" not in kwargs else None,
+        stdout=sp.PIPE,
+        stderr=sp.PIPE,
+        **kwargs,
+    )
+    if r.returncode:
+        raise RuntimeError(r.stderr.decode("utf-8", "replace").strip()[-700:] or tr("媒体处理失败"))
+    return r.stdout
+
+
+def probe(path):
+    obj = json.loads(
+        run(
+            [
+                "ffprobe",
+                "-v",
+                "error",
+                "-show_entries",
+                "format=duration:stream=codec_type,codec_name,width,height,duration,avg_frame_rate:stream_disposition=attached_pic:stream_side_data=rotation",
+                "-of",
+                "json",
+                Path(path).resolve(),
+            ],
+            timeout=15,
+        )
+    )
+    vs = next(
+        (
+            v
+            for v in obj["streams"]
+            if v["codec_type"] == "video" and not v.get("disposition", {}).get("attached_pic")
+        ),
+        None,
+    )
+    if not vs:
+        raise ValueError(tr("找不到可播放的视频轨道。"))
+    dur = vs.get("duration", "N/A")
+    if dur == "N/A":
+        dur = obj.get("format", {}).get("duration", 0)
+    ms = round(float(dur) * 1000)
+    if ms <= 0:
+        raise ValueError(tr("无法识别视频时长。"))
+    w, h = vs["width"], vs["height"]
+    if any(abs(s.get("rotation", 0)) % 180 == 90 for s in vs.get("side_data_list", [])):
+        w, h = h, w
+    r = vs.get("avg_frame_rate", "0/1").split("/")
+    return dict(
+        ms=ms,
+        w=w,
+        h=h,
+        codec=vs["codec_name"],
+        fps=round(float(r[0]) / max(1, float(r[-1])), 3),
+        audio=any(s["codec_type"] == "audio" for s in obj["streams"]),
+    )
+
+
+def ass_stamp(ms):
+    t = (int(ms) + 5) // 10
+    return f"{t // 360000}:{t // 6000 % 60:02}:{t // 100 % 60:02}.{t % 100:02}"
+
+
+def caption_text(raw, limit):
+    lines = []
+    for row in raw.splitlines():
+        line = ""
+        length = 0.0
+        for c in row.translate(str.maketrans({"{": "｛", "}": "｝", "\\": "＼"})):
+            n = 1.0 if unicodedata.east_asian_width(c) in ("W", "F") else 0.57
+            if length + n > limit and c not in "、，。！？：）》.,!?…":
+                lines.append(line.strip())
+                line = ""
+                length = 0.0
+            line += c
+            length += n
+        if line.strip():
+            lines.append(line.strip())
+    return r"\N".join(lines)
+
+
+def burn_ass(rows, info):
+    w, h = info["w"], info["h"]
+    # ASS works in display coordinates after rotation.
+    size = max(15, round(min(h * 0.052, w * 0.056)))
+    margin = round(h * (0.088 if h > w else 0.058))
+    outline = max(1.1, size * 0.055)
+    header = f"""[Script Info]
+ScriptType: v4.00+
+PlayResX: {w}
+PlayResY: {h}
+WrapStyle: 2
+ScaledBorderAndShadow: yes
+[V4+ Styles]
+Format: Name,Fontname,Fontsize,PrimaryColour,SecondaryColour,OutlineColour,BackColour,Bold,Italic,Underline,StrikeOut,ScaleX,ScaleY,Spacing,Angle,BorderStyle,Outline,Shadow,Alignment,MarginL,MarginR,MarginV,Encoding
+Style: Main,{FONT},{size},&H00FFFFFF,&H00FFFFFF,&H00120F0B,&H90000000,-1,0,0,0,100,100,0,0,1,{outline:.1f},0,2,10,10,{margin},1
+[Events]
+Format: Layer,Start,End,Style,Name,MarginL,MarginR,MarginV,Effect,Text
+"""
+    return header + "".join(
+        f"Dialogue: 0,{ass_stamp(c.start)},{ass_stamp(c.end)},Main,,0,0,0,,{caption_text(c.text, max(7, int(0.88 * w / size)))}\n"
+        for c in rows
+    )
+
+
+def _encode(cmd, tmp, ms, progress, abort):
+    """Keep the Windows console handles out of FFmpeg and never wait on a pipe for progress."""
+    log = tmp / "ff.log"
+    report = tmp / "encode.progress"
+    timeout = max(45, min(300, ms / 1000))
+    last_update = time.monotonic()
+    position = -1
+    expired = False
+    with log.open("wb") as err:
+        p = sp.Popen(cmd, creationflags=NO_CONSOLE, cwd=tmp, stdin=sp.DEVNULL, stdout=sp.DEVNULL, stderr=err)
+        try:
+            while True:
+                abort()
+                try:
+                    p.wait(timeout=0.25)
+                    break
+                except sp.TimeoutExpired:
+                    pass
+                try:
+                    with report.open("rb") as stream:
+                        stream.seek(max(0, report.stat().st_size - 2048))
+                        lines = stream.read().splitlines()
+                except OSError:
+                    lines = []
+                for line in reversed(lines):
+                    if line.startswith(b"out_time_us="):
+                        try:
+                            t = int(line.partition(b"=")[2])
+                        except ValueError:
+                            continue
+                        if t > position:
+                            position = t
+                            last_update = time.monotonic()
+                            progress(min(1.0, max(0.0, t / (ms * 1000))))
+                        break
+                if time.monotonic() - last_update > timeout:
+                    expired = True
+                    break
+        finally:
+            if p.poll() is None:
+                p.kill()
+                p.wait()
+    if expired or p.returncode:
+        reason = (
+            tr("导出进度停滞，已停止 FFmpeg。")
+            if expired
+            else tr("FFmpeg 退出码 {code}。", code=p.returncode)
+        )
+        detail = log.read_text(encoding="utf-8", errors="replace")[-650:]
+        raise RuntimeError(reason + "\n" + detail)
+    progress(1.0)
+
+
+def video_export(src, dst, rows, mixpath, mode, info, start, ms, preview, progress, abort):
+    """Assemble in an empty work directory: subtitle filenames never enter a filter expression."""
+    if mode not in ("burn", "keep", "soft"):
+        raise ValueError(tr("请选择字幕显示方式。"))
+    tmp = mixpath.parent
+    (tmp / "track.srt").write_text(srt(rows), encoding="utf-8")
+    (tmp / "track.ass").write_text(burn_ass(rows, info), encoding="utf-8")
+    cmd = [
+        "ffmpeg",
+        "-hide_banner",
+        "-nostdin",
+        "-v",
+        "error",
+        "-y",
+        "-progress",
+        "encode.progress",
+        "-nostats",
+    ]
+    if start:
+        cmd += ["-ss", f"{start / 1000:.3f}"]
+    cmd += ["-i", str(src.resolve()), "-i", str(mixpath.resolve())]
+    if mode == "soft":
+        cmd += ["-i", "track.srt"]
+    cmd += ["-map", "0:V:0", "-map", "1:a:0"]
+    if mode == "soft":
+        cmd += [
+            "-map",
+            "2:s:0",
+            "-c:s",
+            "mov_text",
+            "-disposition:s:0",
+            "default",
+            "-metadata:s:s:0",
+            "language=zho",
+        ]
+    if mode in ("keep", "soft") and not preview and info["codec"] in ("h264", "hevc"):
+        cmd += ["-c:v", "copy"]
+    else:
+        filters = ["pad=ceil(iw/2)*2:ceil(ih/2)*2"]
+        if mode == "burn":
+            if BUNDLED and not WINDOWS:
+                # Keep arbitrary user paths out of the FFmpeg filter expression.
+                shutil.copytree(ROOT.parent / "fonts", tmp / "fonts")
+                filters.append("ass=track.ass:fontsdir=fonts")
+            else:
+                filters.append("ass=track.ass")
+        cmd += [
+            "-vf",
+            ",".join(filters),
+            "-c:v",
+            "libx264",
+            "-preset",
+            "veryfast",
+            "-crf",
+            "17",
+            "-pix_fmt",
+            "yuv420p",
+            "-threads",
+            "4",
+        ]
+    if preview:
+        cmd += ["-t", f"{ms / 1000:.3f}"]
+    # The Windows FFmpeg 9.1 two-loop AAC coder can stall on mono audio
+    # interleaved with silence at 192 kb/s. Use the fast encoder on Windows.
+    cmd += ["-c:a", "aac"]
+    if WINDOWS:
+        cmd += ["-aac_coder", "fast"]
+    cmd += [
+        "-af",
+        "loudnorm=I=-16:TP=-1.8:LRA=8",
+        "-b:a",
+        "128k" if WINDOWS else "192k",
+        "-ar",
+        "48000",
+        "-metadata:s:a:0",
+        "language=zho",
+        "-map_metadata",
+        "-1",
+        "-map_chapters",
+        "-1",
+        "-movflags",
+        "+faststart",
+        str(dst.resolve()),
+    ]
+    cmd[0] = executable("ffmpeg")
+    _encode(cmd, tmp, ms, progress, abort)
+    abort()
+    result = probe(dst)
+    tolerance = max(90, round(1100 / max(1, info["fps"])))
+    audio = run(
+        [
+            "ffprobe",
+            "-v",
+            "error",
+            "-select_streams",
+            "a:0",
+            "-show_entries",
+            "stream=duration",
+            "-of",
+            "csv=p=0",
+            dst,
+        ]
+    )
+    if (
+        not result["audio"]
+        or abs(result["ms"] - ms) > tolerance
+        or abs(float(audio.strip()) * 1000 - ms) > tolerance
+    ):
+        raise ValueError(tr("导出的音轨或画面时长异常，已保留原视频。"))

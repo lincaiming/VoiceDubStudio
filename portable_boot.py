@@ -8,6 +8,14 @@ import traceback
 from pathlib import Path
 
 
+def message_text(zh, en):
+    # Even a broken package must be able to show a startup error.
+    messages = sys.modules.get("voicedub.i18n")
+    if messages and messages.language() == "en":
+        return en
+    return zh
+
+
 def open_gui():
     root = Path(__file__).resolve().parent.parent
     runtime = root / "runtime"
@@ -17,10 +25,17 @@ def open_gui():
         sandbox = tempfile.TemporaryDirectory(prefix="vds-")
         os.environ["DUBBING_HOME"] = sandbox.name
     sys.path.insert(0, str(root / "app"))
-    from core import BUNDLED, executable, worker_exe
+    from voicedub.i18n import set_language
+    from voicedub.paths import BUNDLED, executable, load_settings, worker_exe
+
+    set_language(load_settings()["language"])
 
     if not BUNDLED:
-        raise RuntimeError("找不到配音运行库，请检查压缩包是否完整。")
+        raise RuntimeError(
+            message_text(
+                "找不到配音运行库，请检查压缩包是否完整。", "Runtime missing. Check the portable archive."
+            )
+        )
     qt = runtime / ("Lib" if windows else "lib/python3.12") / "site-packages/PyQt6/Qt6"
     paths = [
         Path(executable("ffmpeg")),
@@ -32,10 +47,19 @@ def open_gui():
     ]
     for path in paths:
         if not path.is_file():
-            raise FileNotFoundError("软件包缺少 " + path.name + "。请完整解压到同一目录。")
+            raise FileNotFoundError(
+                message_text(
+                    "软件包缺少 " + path.name + "。请完整解压到同一目录。",
+                    f"Missing {path.name}. Extract the entire archive to one directory.",
+                )
+            )
     if windows:
         if sys.getwindowsversion().build < 17763:
-            raise RuntimeError("需要 Windows 10 1809 或更新的 64 位系统。")
+            raise RuntimeError(
+                message_text(
+                    "需要 Windows 10 1809 或更新的 64 位系统。", "Windows 10 1809 x64 or later is required."
+                )
+            )
         os.environ["PATH"] = os.pathsep.join([str(runtime), str(root / "media"), os.environ.get("PATH", "")])
     elif os.getenv("DISPLAY"):
         os.environ.setdefault("QT_QPA_PLATFORM", "xcb")
@@ -45,14 +69,14 @@ def open_gui():
     if smoke:
         with sandbox:
             import studio
-            from core import run
-            from portable_engine import download_mb
+            from voicedub.engine import download_mb
+            from voicedub.media import run
 
             app = studio.app_create()
             win = studio.Window()
             win.show()
             app.processEvents()
-            assert BUNDLED and win.isVisible() and not win.busy and win.table.rowCount() == 0
+            assert BUNDLED and win.isVisible() and not win.busy and win.timeline.table.rowCount() == 0
             assert 0 < download_mb("cpu") < download_mb("cuda")
             win.sizes["1.7B"].click()
             assert win.opt["size"] == "1.7B"
@@ -71,7 +95,12 @@ if __name__ == "__main__":
         open_gui()
     except Exception as exc:
         details = traceback.format_exc()
-        message = "启动失败。请完整解压软件包。\n\n" + str(exc)[:320]
+        message = (
+            message_text(
+                "启动失败。请完整解压软件包。\n\n", "Startup failed. Extract the entire archive.\n\n"
+            )
+            + str(exc)[:320]
+        )
         try:
             if os.name == "nt":
                 path = Path(os.getenv("LOCALAPPDATA", Path.home())) / "VoiceDubStudio/startup.log"
@@ -82,7 +111,7 @@ if __name__ == "__main__":
                 )
             path.parent.mkdir(parents=True, exist_ok=True)
             path.write_text(details, encoding="utf-8")
-            message += "\n\n详细信息见 " + str(path)
+            message += message_text("\n\n详细信息见 ", "\n\nDetails in ") + str(path)
         except OSError:
             pass
         if os.name != "nt":

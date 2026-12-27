@@ -17,10 +17,11 @@ scratch = tempfile.TemporaryDirectory(prefix="vds-test-")
 os.environ["DUBBING_HOME"] = scratch.name
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-import core as c  # noqa: E402
-import render as r  # noqa: E402
-import worker as w  # noqa: E402
-from voicesynth import model_path, ready  # noqa: E402
+from voicedub import audio as r  # noqa: E402
+from voicedub import library, media, subtitles  # noqa: E402
+from voicedub import paths as c  # noqa: E402
+from voicedub import pipeline as w  # noqa: E402
+from voicedub.models import model_path, ready  # noqa: E402
 
 TEXT = """1
 00:00:00,200 --> 00:00:01,080
@@ -47,7 +48,7 @@ def setUpModule():
         raise RuntimeError("Tests require isolated data storage.")
     c.init()
     p = c.HOME / "本地测试 [左] 甲.mp4"
-    c.run(
+    media.run(
         [
             "ffmpeg",
             "-v",
@@ -71,7 +72,7 @@ def setUpModule():
     )
     p.with_suffix(".srt").write_text(TEXT, encoding="utf-8-sig")
     r.write_clip(c.HOME / "sample.wav", np.sin(np.arange(4 * 24000) * 0.07) * 0.15, 24000)
-    c.save_voice(c.HOME / "sample.wav", "本地测试", "这是测试。")
+    library.save_voice(c.HOME / "sample.wav", "本地测试", "这是测试。")
 
 
 def tearDownModule():
@@ -82,8 +83,8 @@ class StudioTests(unittest.TestCase):
     def setUp(self):
         self.video = c.HOME / "本地测试 [左] 甲.mp4"
         self.sub = self.video.with_suffix(".srt")
-        self.rows = c.parse(self.sub)
-        self.v = c.voices()[0]
+        self.rows = subtitles.parse(self.sub)
+        self.v = library.voices()[0]
         self.opt = c.DEFAULTS | dict(voice=self.v["id"], folder=str(c.HOME / "输出"), device="cpu")
         self.job = dict(
             action="full",
@@ -93,9 +94,6 @@ class StudioTests(unittest.TestCase):
             rows=[asdict(x) for x in self.rows],
         )
         self.tone = Tone()
-        self.cb = patch.object(w, "emit")
-        self.cb.start()
-        self.addCleanup(self.cb.stop)
 
     def render(self, mode="keep", action="full"):
         self.opt["mode"] = mode
@@ -103,10 +101,12 @@ class StudioTests(unittest.TestCase):
         return Path(w.work(self.job, lambda: None, self.tone)["path"])
 
     def test_normalize(self):
-        self.assertEqual(c.narration("距离为 1.25 m，约 30%。"), "距离为一点二五米，约百分之三十。")
-        self.assertEqual(c.narration("温度 23°C，周期 51.2 μs。"), "温度二十三摄氏度，周期五十一点二微秒。")
-        self.assertEqual(c.narration("长度是 2 米。"), "长度是两米。")
-        self.assertEqual(c.narration("第 2 次，1.08 秒。"), "第二次，一点零八秒。")
+        self.assertEqual(subtitles.narration("距离为 1.25 m，约 30%。"), "距离为一点二五米，约百分之三十。")
+        self.assertEqual(
+            subtitles.narration("温度 23°C，周期 51.2 μs。"), "温度二十三摄氏度，周期五十一点二微秒。"
+        )
+        self.assertEqual(subtitles.narration("长度是 2 米。"), "长度是两米。")
+        self.assertEqual(subtitles.narration("第 2 次，1.08 秒。"), "第二次，一点零八秒。")
 
     def test_formats(self):
         self.assertEqual(self.rows[0].text, "今天 23°C。")
@@ -115,39 +115,39 @@ class StudioTests(unittest.TestCase):
         x.write_text(
             "WEBVTT\n\nNOTE test\n\nA\n01:02.150 --> 01:03.000 align:center\nHello!", encoding="utf-8"
         )
-        self.assertEqual(c.parse(x)[0].start, 62150)
+        self.assertEqual(subtitles.parse(x)[0].start, 62150)
         for codec in ["utf-16", "utf-8-sig", "gb18030"]:
             x.write_bytes(TEXT.encode(codec))
-            self.assertEqual(c.parse(x), self.rows)
+            self.assertEqual(subtitles.parse(x), self.rows)
 
     def test_invalid_timing(self):
         with self.assertRaises(ValueError):
-            c.validate(self.rows, 2200)
+            subtitles.validate(self.rows, 2200)
         for start, end in [(1020, 1900), (1090, 1080)]:
             self.rows[1].start = start
             self.rows[1].end = end
             with self.assertRaises(ValueError):
-                c.validate(self.rows)
+                subtitles.validate(self.rows)
         with self.assertRaises(ValueError):
-            c.validate([])
+            subtitles.validate([])
         with self.assertRaises(ValueError):
-            c.validate([c.Cue(0, 20, "abc", "")])
+            subtitles.validate([subtitles.Cue(0, 20, "abc", "")])
 
     def test_voice_storage(self):
-        self.assertTrue(c.voicefile(self.v).exists())
+        self.assertTrue(library.voicefile(self.v).exists())
         with self.assertRaises(ValueError):
-            c.save_voice(c.HOME / "sample.wav", self.v["name"], "测试")
+            library.save_voice(c.HOME / "sample.wav", self.v["name"], "测试")
         with self.assertRaises(ValueError):
-            c.save_voice(c.HOME / "sample.wav", "新名字", "")
+            library.save_voice(c.HOME / "sample.wav", "新名字", "")
         self.assertEqual(self.v["duration"], 4.0)
 
     def test_cache_identity(self):
-        key = w.cache_file(self.v, self.opt, self.rows[0])
+        key = library.cache_file(self.v, self.opt, self.rows[0])
         for change in [dict(spoken="新的读法"), dict(end=1100)]:
-            cue = c.Cue(**(asdict(self.rows[0]) | change))
-            self.assertNotEqual(key, w.cache_file(self.v, self.opt, cue))
-        self.assertNotEqual(key, w.cache_file(self.v, self.opt | dict(size="1.7B"), self.rows[0]))
-        self.assertNotEqual(key, w.cache_file(self.v | dict(signature="new"), self.opt, self.rows[0]))
+            cue = subtitles.Cue(**(asdict(self.rows[0]) | change))
+            self.assertNotEqual(key, library.cache_file(self.v, self.opt, cue))
+        self.assertNotEqual(key, library.cache_file(self.v, self.opt | dict(size="1.7B"), self.rows[0]))
+        self.assertNotEqual(key, library.cache_file(self.v | dict(signature="new"), self.opt, self.rows[0]))
 
     def test_size_selection(self):
         root = c.HOME / "models"
@@ -160,7 +160,7 @@ class StudioTests(unittest.TestCase):
             model_path(root, "other")
 
     def test_offline_guard(self):
-        code = 'from offline import isolate;isolate();print("ready")'
+        code = 'from voicedub.offline import isolate;isolate();print("ready")'
         out = subprocess.check_output([sys.executable, "-c", code], cwd=c.ROOT)
         self.assertIn(b"ready", out)
 
@@ -193,17 +193,19 @@ class StudioTests(unittest.TestCase):
         self.assertTrue(a.with_suffix(".tsv").exists())
 
         def bits(p):
-            return c.run(["ffmpeg", "-v", "error", "-i", p, "-map", "0:v", "-c", "copy", "-f", "hash", "-"])
+            return media.run(
+                ["ffmpeg", "-v", "error", "-i", p, "-map", "0:v", "-c", "copy", "-f", "hash", "-"]
+            )
 
         self.assertEqual(bits(a), bits(self.video))
-        self.assertEqual(c.probe(a)["ms"], 2800)
+        self.assertEqual(media.probe(a)["ms"], 2800)
         soft = self.render("soft")
         self.assertEqual(bits(soft), bits(a))
         self.assertIn(
-            b"mov_text", c.run(["ffprobe", "-v", "error", "-show_entries", "stream=codec_name", soft])
+            b"mov_text", media.run(["ffprobe", "-v", "error", "-show_entries", "stream=codec_name", soft])
         )
         burn = self.render("burn")
-        raster = c.run(
+        raster = media.run(
             [
                 "ffmpeg",
                 "-v",
@@ -222,7 +224,7 @@ class StudioTests(unittest.TestCase):
             ]
         )
         self.assertGreater(max(raster), 180)
-        self.assertEqual((c.probe(burn)["w"], c.probe(burn)["h"]), (360, 640))
+        self.assertEqual((media.probe(burn)["w"], media.probe(burn)["h"]), (360, 640))
 
     def test_preview_redo_resume(self):
         self.render("keep", "preview")
@@ -242,7 +244,7 @@ class StudioTests(unittest.TestCase):
     def test_longer_export(self):
         # Cover a second silence after the last cue and a full loudness analysis window.
         video = c.HOME / "四秒 片段.mp4"
-        c.run(
+        media.run(
             [
                 "ffmpeg",
                 "-v",
@@ -261,7 +263,7 @@ class StudioTests(unittest.TestCase):
             timeout=30,
         )
         self.job["video"] = str(video)
-        self.assertEqual(c.probe(self.render("keep"))["ms"], 4000)
+        self.assertEqual(media.probe(self.render("keep"))["ms"], 4000)
 
     def test_encoder_can_cancel_before_first_progress(self):
         import time
@@ -272,15 +274,15 @@ class StudioTests(unittest.TestCase):
             raise w.Stopped()
 
         with tempfile.TemporaryDirectory(dir=c.HOME) as tmp, self.assertRaises(w.Stopped):
-            r._encode(
+            media._encode(
                 [sys.executable, "-c", "import time;time.sleep(30)"], Path(tmp), 4000, lambda n: None, cancel
             )
         self.assertLess(time.monotonic() - start, 10)
 
     def test_windows_mono_aac_with_pauses(self):
-        with patch.object(r, "WINDOWS", True):
+        with patch.object(media, "WINDOWS", True):
             out = self.render("keep")
-        buf = c.run(
+        buf = media.run(
             [
                 "ffmpeg",
                 "-v",
@@ -306,8 +308,8 @@ class StudioTests(unittest.TestCase):
         self.assertLess(np.std(samples[:1800]), 20)
 
     def test_gui_roundtrip(self):
-        from dialogs import Settings, VoiceDialog
         from studio import Window, app_create
+        from voicedub.ui.dialogs import Settings, VoiceDialog
 
         app = app_create()
         c.write_json(c.SETTINGS, self.opt)
@@ -316,7 +318,7 @@ class StudioTests(unittest.TestCase):
         app.processEvents()
         win.import_paths([self.video])
         app.processEvents()
-        self.assertEqual(win.table.rowCount(), 2)
+        self.assertEqual(win.timeline.table.rowCount(), 2)
         if c.BUNDLED:
             # Verify Qt can really decode a frame, not only show the FFmpeg CLI poster.
             from PyQt6.QtCore import QEventLoop, QTimer
@@ -333,12 +335,12 @@ class StudioTests(unittest.TestCase):
             self.assertTrue(win.view.sink.videoFrame().isValid())
         win.sizes["1.7B"].click()
         self.assertEqual(win.opt["size"], "1.7B")
-        win.words.setPlainText("第一句。")
-        self.assertEqual(win.rows[0].text, "今天 23°C。")
+        win.timeline.words.setPlainText("第一句。")
+        self.assertEqual(win.project.rows[0].text, "今天 23°C。")
         win.close()
         app.processEvents()
         win = Window()
-        self.assertEqual(win.rows[0].spoken, "第一句。")
+        self.assertEqual(win.project.rows[0].spoken, "第一句。")
         self.assertEqual(win.opt["voice"], self.v["id"])
         self.assertEqual(win.opt["size"], "1.7B")
         d = VoiceDialog(win, self.v["id"])
@@ -351,6 +353,195 @@ class StudioTests(unittest.TestCase):
         settings.close()
         win.close()
         app.processEvents()
+
+    def test_theme_language_roundtrip(self):
+        from PyQt6.QtCore import Qt
+        from PyQt6.QtGui import QPalette
+
+        from studio import Window, app_create
+        from voicedub.i18n import LANGUAGES, set_language
+        from voicedub.ui.dialogs import Settings, VoiceDialog
+        from voicedub.ui.theme import THEMES, palette_for
+
+        app = app_create()
+        old_options = {k: v for k, v in self.opt.items() if k not in ("theme", "language", "engines")}
+        c.write_json(c.SETTINGS, old_options)
+        win = Window()
+        self.addCleanup(set_language, "zh")
+        win.show()
+        win.resize(1020, 680)
+        self.assertEqual((win.theme.currentData(), win.language.currentData()), ("dark", "zh"))
+        self.assertEqual(win.opt["engines"], str(c.HOME / "engines"))
+        sub = c.HOME / "Settings.srt"
+        sub.write_text(
+            "1\n00:00:00,010 --> 00:00:01,000\n设置\n\n2\n00:00:01,050 --> 00:00:02,300\n试听\n",
+            encoding="utf-8",
+        )
+        win.import_paths([self.video, sub])
+        timeline = win.timeline
+        timeline.table.setCurrentCell(1, 2)
+        timeline.words.setPlainText("设置")
+        timeline.cue_status(1, "fast", 1.33)
+        timeline.filter.setChecked(True)
+        timeline.words.selectAll()
+        win.voicelist.setItemText(win.voicelist.currentIndex(), "设置")
+        source = win.view.media.source()
+        saved = win.project.edits.read_bytes()
+        for lang in LANGUAGES:
+            win.language.setCurrentIndex(win.language.findData(lang))
+            for name in THEMES:
+                with self.subTest(theme=name, lang=lang):
+                    win.theme.setCurrentIndex(win.theme.findData(name))
+                    app.processEvents()
+                    expected = palette_for(name, app.styleHints().colorScheme())
+                    self.assertEqual(app.palette().color(QPalette.ColorRole.Window).name(), expected["bg"])
+                    self.assertEqual(
+                        timeline.table.item(1, 3).foreground().color().name(), expected["warning"]
+                    )
+                    self.assertEqual(
+                        timeline.table.item(1, 3).text(), "Too fast" if lang == "en" else "语速偏快"
+                    )
+                    self.assertIn("1.33", timeline.table.item(1, 3).toolTip())
+                    self.assertEqual(win.settings.text(), "Settings" if lang == "en" else "设置")
+                    self.assertEqual(win.view.media.source(), source)
+                    self.assertEqual(timeline.current, 1)
+                    self.assertTrue(timeline.table.isRowHidden(0))
+                    self.assertEqual(timeline.words.textCursor().selectedText(), "设置")
+                    self.assertEqual(timeline.table.item(1, 2).text(), "试听")
+                    self.assertEqual(win.voicelist.currentText(), "设置")
+                    self.assertEqual(win.project.edits.read_bytes(), saved)
+                    self.assertEqual(win.captions.currentData(), self.opt["mode"])
+        self.assertEqual(
+            palette_for("system", Qt.ColorScheme.Light), palette_for("light", Qt.ColorScheme.Light)
+        )
+        self.assertEqual(palette_for("system", Qt.ColorScheme.Dark), palette_for("dark", Qt.ColorScheme.Dark))
+        for dialog, parameter, title in [
+            (Settings, win.opt, "Dubbing settings"),
+            (VoiceDialog, self.v["id"], "Voices"),
+        ]:
+            d = dialog(win, parameter)
+            self.assertEqual(d.windowTitle(), title)
+            d.close()
+        win.theme.setCurrentIndex(win.theme.findData("atelier_porcelain"))
+        win.close()
+        restored = Window()
+        self.assertEqual(
+            (restored.theme.currentData(), restored.language.currentData()), ("atelier_porcelain", "en")
+        )
+        self.assertEqual(restored.project.rows[1].spoken, "设置")
+        restored.close()
+        app.processEvents()
+
+    def test_resource_plan(self):
+        from voicedub import resources
+
+        options = self.opt | dict(source="ms")
+        with (
+            patch.object(resources, "BUNDLED", True),
+            patch.object(resources.engine, "installed") as eng,
+            patch.object(resources, "ready") as model,
+        ):
+            for installed in (False, True):
+                for present in (False, True):
+                    eng.return_value = installed
+                    model.return_value = present
+                    needed = (() if installed else ("setup",)) + (() if present else ("download",))
+                    self.assertEqual(resources.plan(options, "download"), needed)
+                    self.assertEqual(resources.plan(options, "full"), needed + ("full",))
+                    if needed:
+                        with self.assertRaises(ValueError):
+                            resources.plan(options | dict(source="offline"), "line")
+                    else:
+                        self.assertEqual(resources.plan(options | dict(source="offline"), "line"), ("line",))
+                    eng.assert_called_with(options["device"], options["engines"])
+
+    def test_project_snapshot(self):
+        from voicedub.project import Project, open_files
+
+        sub = c.HOME / "snapshot.srt"
+        sub.write_text(self.sub.read_text(encoding="utf-8-sig"), encoding="utf-8")
+        project, _ = open_files([self.video, sub], Project())
+        snap = project.job("preview", self.opt, 0)
+        project.edit(0, "另一个读法")
+        self.assertNotEqual(project.rows[0].spoken, snap["rows"][0]["spoken"])
+        self.assertTrue(
+            {"theme", "language", "source", "engines", "video", "subs"}.isdisjoint(snap["options"])
+        )
+        self.assertEqual(open_files([sub], project)[0].rows[0].spoken, "另一个读法")
+        sub.write_text("1\n00:00:00,000 --> 00:00:01,000\n修订后的字幕\n", encoding="utf-8")
+        self.assertEqual(open_files([sub], project)[0].rows[0].spoken, "修订后的字幕")
+        self.assertIs(open_files([c.HOME / "sample.wav"], project)[0], project)
+        with self.assertRaises(ValueError):
+            open_files([self.sub, sub], project)
+
+    def test_preview_bounds(self):
+        cues = [subtitles.Cue(t, t + 1500, "语句", "语句") for t in (750, 15000, 16600)]
+        span = w.select_span("preview", cues, 25000)
+        self.assertEqual((list(span.indices), span.start, span.end), ([0, 1], 250, 16500))
+        self.assertEqual(w.select_span("full", cues, 25000).end, 25000)
+        with self.assertRaises(ValueError):
+            w.select_span("line", cues, 25000, -1)
+        with self.assertRaises(ValueError):
+            w.select_span("other", cues, 25000)
+
+    def test_language_catalog(self):
+        import ast
+        import re
+
+        from voicedub.i18n import EN, set_language
+
+        for file in [c.ROOT / "studio.py", c.ROOT / "worker.py", *(c.ROOT / "voicedub").rglob("*.py")]:
+            if file.name in ("english.py", "paths.py"):
+                continue
+            tree = ast.parse(file.read_text(encoding="utf-8"))
+            for node in ast.walk(tree):
+                if file.name == "subtitles.py" and not (
+                    isinstance(node, ast.Call) and getattr(node.func, "id", "") == "tr"
+                ):
+                    continue
+                if file.name == "subtitles.py":
+                    node = node.args[0]
+                if not isinstance(node, ast.Constant) or not isinstance(node.value, str):
+                    continue
+                key = node.value
+                if key not in ("简体中文", "_配音") and re.search("[一-龥]", key):
+                    self.assertIn(key, EN, (file.name, node.lineno, key))
+        for source, en in EN.items():
+            self.assertNotRegex(en, "[一-龥]")
+            self.assertCountEqual(re.findall(r"{.*?}|%.2f", source), re.findall(r"{.*?}|%.2f", en))
+        self.addCleanup(set_language, "zh")
+        set_language("en")
+        with self.assertRaisesRegex(ValueError, "Line 1"):
+            subtitles.validate([subtitles.Cue(0, 0, "设置", "设置")])
+        self.assertEqual(subtitles.narration("长度是 2 米。"), "长度是两米。")
+
+    def test_worker_error_language_and_cleanup(self):
+        from PyQt6.QtCore import QEventLoop, QTimer
+
+        from studio import app_create
+        from voicedub.i18n import set_language
+        from voicedub.ui.runner import TaskRunner
+
+        app = app_create()
+        self.addCleanup(set_language, "zh")
+        set_language("en")
+        worker = TaskRunner(app)
+        errors = []
+        loop = QEventLoop()
+        worker.failed.connect(errors.append)
+        worker.failed.connect(loop.quit)
+        worker.completed.connect(loop.quit)
+        timeout = QTimer()
+        timeout.setSingleShot(True)
+        timeout.timeout.connect(loop.quit)
+        timeout.start(25000)
+        worker.start(["run"], self.opt, {})
+        jobfile = worker.jobfile
+        self.assertTrue(jobfile.is_file())
+        loop.exec()
+        self.assertFalse(worker.busy)
+        self.assertFalse(jobfile.exists())
+        self.assertEqual(errors, ["Job file missing. Start dubbing again."])
 
 
 if __name__ == "__main__":

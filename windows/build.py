@@ -17,20 +17,10 @@ from pathlib import Path
 WIN = Path(__file__).resolve().parent
 ROOT = WIN.parent
 NAME = "VoiceDubStudio"
-ZIP = NAME + "-1.2.0-Win64.zip"
 sys.path.insert(0, str(ROOT))
-from bundle_common import APP_FILES, QT_MODULES, files_digest, get_package  # noqa: E402
+from bundle_common import QT_MODULES, VERSION, copy_app, files_digest, get_package  # noqa: E402
 
-SOURCES = (
-    "launcher.c",
-    "app.ico",
-    "launcher.rc",
-    "app.manifest",
-    "desktop.lock",
-    "build.py",
-    "notices.txt",
-    "quickstart.txt",
-)
+ZIP = f"{NAME}-{VERSION}-Win64.zip"
 
 
 def destination(kind, name, dest):
@@ -159,15 +149,7 @@ def build(dest, cache, zig):
     (dest / "runtime/python312._pth").write_text(
         ".\nDLLs\nLib\nLib/site-packages\n../app\nimport site\n", encoding="ascii"
     )
-    for name in APP_FILES:
-        out = dest / "app" / name
-        out.parent.mkdir(parents=True, exist_ok=True)
-        shutil.copyfile(ROOT / name, out)
-    (dest / "app/windows").mkdir(exist_ok=True)
-    shutil.copyfile(WIN / "engine.lock", dest / "app/windows/engine.lock")
-    shutil.copyfile(ROOT / "README.md", dest / "app/README.md")
-    for name in SOURCES:
-        shutil.copyfile(WIN / name, dest / "app/windows" / name)
+    copy_app(dest / "app")
     (dest / "使用说明.txt").write_text(
         (WIN / "quickstart.txt").read_text(encoding="utf-8"), encoding="utf-8-sig"
     )

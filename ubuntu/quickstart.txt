@@ -1,4 +1,8 @@
-VoiceDubStudio 1.2.0    Ubuntu 22.04 桌面版 x86_64
+VoiceDubStudio    Ubuntu 22.04 桌面版 x86_64
+
+窗口顶部可选择颜色主题和界面语言，设置会在下次打开时恢复。
+Choose English at the top of the window. This changes the interface only. Speech stays in Mandarin.
+可在设置中指定引擎与模型的存储目录。旧版的升级说明见 app/README.md。
 
 1. 用 Ubuntu 自带的归档管理器把整个 tar.gz 解压到主目录。
 2. 在解压后的文件夹里双击 VoiceDubStudio（带有执行权限的程序）。请保留其余文件夹。
@@ -11,7 +15,7 @@ VoiceDubStudio 1.2.0    Ubuntu 22.04 桌面版 x86_64
 CPU 引擎约 336 MB，NVIDIA 引擎约 3.53 GB。模型 0.6B 约 2.52 GB，1.7B 约 4.54 GB。
 NVIDIA 模式需要兼容的显卡及系统驱动。没有可用显卡时选择 CPU，生成会慢一些。
 建议为用户数据预留 20 GB 以上。模型来源可选择魔搭或 Hugging Face。运行库来自 PyPI 和 PyTorch。
-下载完成后，在设置中可选择「仅使用本地权重」。同一引擎与模型无需重复下载。
+下载完成后，在设置中可选择「仅使用本地资源」。同一引擎与模型无需重复下载。
 已有音色、模型在用户目录中，升级时请解压至新目录，保留用户数据即可。
 数据默认位于 ~/.local/share/DubbingStudio，可从设置中打开。分享软件请只转发原始压缩包。
 请勿将录音、缓存或模型一起打包分享。发布视频前请核实录音授权、内容权利及平台标识要求。

@@ -43,7 +43,7 @@ echo "安装 PyTorch $version ($wheel) 和配音依赖。"
 "$py" -m pip install -r requirements.txt
 "$py" -m pip check
 "$py" - "$wheel" <<'PY'
-from offline import isolate
+from voicedub.offline import isolate
 isolate()
 import sys
 import onnxruntime
