@@ -1,12 +1,16 @@
 # VoiceDubStudio
 
+**[下载 Windows 免安装版 · VoiceDubStudio-1.1.0-Win64.zip](https://github.com/lincaiming/VoiceDubStudio/releases/download/v1.1.0/VoiceDubStudio-1.1.0-Win64.zip)**　约 136 MiB　[SHA-256 校验文件](https://github.com/lincaiming/VoiceDubStudio/releases/download/v1.1.0/VoiceDubStudio-1.1.0-Win64.zip.sha256)　[全部版本](https://github.com/lincaiming/VoiceDubStudio/releases)
+
+Windows 10 1809 及以上或 Windows 11，适用于 x64 电脑。完整解压后双击 **VoiceDubStudio.exe**，无需配置开发环境。首次配音需联网下载引擎和模型。
+
 Local-first desktop video dubbing studio with Qwen3-TTS voice cloning, subtitle timing, and FFmpeg export. Python 3.12 · PyQt6.
 
 **一段录音保存一次，一集视频导入一次。** 选择自己的音色，将视频和带时间轴的字幕拖入窗口，点击「一键合成」即可导出普通话配音视频。支持在原字幕时间内调整旁白节奏、试听片头、单句重配和续做。
 
 ## Windows 10 / 11 免安装版
 
-打开 [Windows 版本下载页](https://github.com/lincaiming/VoiceDubStudio/releases)，在附件中选择 **VoiceDubStudio-1.1.0-Win64.zip**。使用 Windows 10 1809 或更新版本的 x64 电脑。GitHub 的绿色 Code 按钮下载的是开发源码。
+请使用上方的 **Win64.zip** 下载链接。GitHub 的绿色 Code 按钮下载的是开发源码。
 
 1. 右键 ZIP 选择「全部提取」。保留同目录下的 `app`、`media`、`runtime` 和 `licenses`。
 2. 双击 **VoiceDubStudio.exe**。已自带 Python 3.12、PyQt6、媒体处理工具和所用的运行库，无需管理员权限。打开界面、管理音色、导入视频和调整字幕都可在断网时使用。
@@ -22,6 +26,8 @@ Local-first desktop video dubbing studio with Qwen3-TTS voice cloning, subtitle 
 下载引擎使用 PyPI 和 PyTorch 官方源，权重可选魔搭或 Hugging Face。系统盘建议预留 20 GB，输出目录另需成片空间。引擎下载支持续传和 SHA-256 校验。更换计算设备会准备另一套对应引擎。遇到驱动不兼容可在「设置」切换到 CPU。
 
 本包未签名。请核对来源和同名 `.sha256` 文件，保留系统安全防护。启动失败时检查是否已完整解压，并查看 `%LOCALAPPDATA%\VoiceDubStudio\startup.log`。精简系统和 Windows N 版可能需补充系统媒体组件。中文界面及烧录字幕使用微软雅黑，需安装中文字体。
+
+v1.1.0 已在 Windows Server 2022 x64 上[完成发布测试](https://github.com/lincaiming/VoiceDubStudio/actions/runs/52104754326)。测试覆盖中文路径解压和启动、24 项自动化测试，以及 CPU 引擎安装和组件加载。尚未在 Windows 10 实机或 RTX 3090 上验证完整配音流程。
 
 ## Ubuntu 安装和启动
 
