@@ -1,4 +1,4 @@
-VoiceDubStudio 1.1.0 | Windows desktop distribution
+VoiceDubStudio 1.2.0 | Windows desktop distribution
 Application sources including GUI, launcher, lock files, and build instructions
 are included in app/ and app/windows/. Rebuild using the instructions in app/README.md.
 Project https://github.com/lincaiming/VoiceDubStudio

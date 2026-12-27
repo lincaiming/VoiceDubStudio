@@ -1,4 +1,4 @@
-"""Versioned, per-user Windows engine. No system pip, PATH edits or build tools."""
+"""Versioned, per-user engine for both portable desktops. No system pip, PATH edits or build tools."""
 
 import hashlib
 import shutil
@@ -9,9 +9,9 @@ import urllib.request
 import zipfile
 from pathlib import PurePosixPath
 
-from core import HOME, ROOT
+from core import HOME, ROOT, WINDOWS
 
-MANIFEST = ROOT / "windows" / "engine.lock"
+MANIFEST = ROOT / ("windows" if WINDOWS else "ubuntu") / "engine.lock"
 
 
 def specs(device):
@@ -127,6 +127,8 @@ def unpack(wheel, root):
             dest.parent.mkdir(parents=True, exist_ok=True)
             with z.open(member) as source, dest.open("wb") as target:
                 shutil.copyfileobj(source, target, 1024 * 1024)
+            if not WINDOWS and (member.external_attr >> 16) & 0o111:
+                dest.chmod(0o700)
 
 
 def check_imports(device):
@@ -165,9 +167,10 @@ def prepare(device, notify):
         shutil.rmtree(root)
     total = sum(size for size, _, _ in items)
     extra = sum(size for (size, _, _), p in zip(items, paths) if not p.is_file())
-    required = (8_000_000_000 if device == "cuda" else 2_300_000_000) + extra
+    unpacked = 8_000_000_000 if WINDOWS else 10_000_000_000
+    required = (unpacked if device == "cuda" else 2_300_000_000) + extra
     if shutil.disk_usage(cache).free < required:
-        raise ValueError(f"请先在 {HOME.anchor} 盘为引擎预留约 {required / 1e9:.1f} GB 空间。")
+        raise ValueError(f"请先在 {HOME} 所在磁盘为引擎预留约 {required / 1e9:.1f} GB 空间。")
     done = 0
     last = -1
     for (size, sha, url), path in zip(items, paths, strict=True):

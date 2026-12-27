@@ -107,7 +107,7 @@ class Window(QMainWindow, Listen):
         ):
             self.opt["device"] = "cpu"
         self.gpu = device_label()
-        if WINDOWS and not self.gpu:
+        if (BUNDLED or WINDOWS) and not self.gpu:
             self.opt["device"] = "cpu"
         self.vid = None
         self.sub = None
@@ -772,7 +772,7 @@ class Window(QMainWindow, Listen):
 
     def prepare(self, action):
         if BUNDLED:
-            from win_engine import download_mb, installed
+            from portable_engine import download_mb, installed
 
             dev = self.opt["device"]
             if not installed(dev):
@@ -953,6 +953,10 @@ def app_create():
     app = QApplication.instance() or QApplication(sys.argv)
     app.setApplicationName("VoiceDubStudio")
     app.setStyle("Fusion")
+    if BUNDLED and not WINDOWS:
+        from PyQt6.QtGui import QFontDatabase
+
+        QFontDatabase.addApplicationFont(str(ROOT.parent / "fonts/NotoSansCJK-Regular.ttc"))
     app.setFont(QFont(FONT, 10))
     app.setStyleSheet((ROOT / "style.qss").read_text(encoding="utf-8"))
     return app

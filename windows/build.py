@@ -5,37 +5,22 @@ directory, user profile, example, recorded voice, model, pip cache or repository
 """
 
 import argparse
-import hashlib
 import os
 import shutil
 import subprocess
+import sys
 import tarfile
 import tempfile
-import time
-import urllib.request
 import zipfile
 from pathlib import Path
 
 WIN = Path(__file__).resolve().parent
 ROOT = WIN.parent
 NAME = "VoiceDubStudio"
-ZIP = NAME + "-1.1.0-Win64.zip"
-APP_FILES = (
-    "core.py",
-    "dialogs.py",
-    "offline.py",
-    "render.py",
-    "studio.py",
-    "style.qss",
-    "icon.svg",
-    "ui_parts.py",
-    "voicesynth.py",
-    "win_engine.py",
-    "worker.py",
-    "windows/engine.lock",
-    "tests/test_studio.py",
-    "tests/test_portable.py",
-)
+ZIP = NAME + "-1.2.0-Win64.zip"
+sys.path.insert(0, str(ROOT))
+from bundle_common import APP_FILES, QT_MODULES, files_digest, get_package  # noqa: E402
+
 SOURCES = (
     "launcher.c",
     "app.ico",
@@ -43,34 +28,9 @@ SOURCES = (
     "app.manifest",
     "desktop.lock",
     "build.py",
-    "boot.py",
     "notices.txt",
     "quickstart.txt",
 )
-QT_MODULES = ("Core", "Gui", "Widgets", "Network", "Multimedia", "Svg", "OpenGL", "Concurrent", "Xml")
-
-
-def files_digest(p):
-    with p.open("rb") as f:
-        return hashlib.file_digest(f, "sha256").hexdigest()
-
-
-def get_package(cache, url, size, expected):
-    path = cache / url.rsplit("/", 1)[1]
-    for i in range(3):
-        if path.is_file() and path.stat().st_size == size and files_digest(path) == expected:
-            return path
-        try:
-            print("Fetching", path.name, flush=True)
-            with urllib.request.urlopen(url, timeout=140) as response, path.open("wb") as out:
-                shutil.copyfileobj(response, out, 1024 * 1024)
-            if path.stat().st_size != size or files_digest(path) != expected:
-                raise ValueError(f"Hash or size mismatch for {path.name}")
-            return path
-        except OSError:
-            if i == 2:
-                raise
-            time.sleep(2)
 
 
 def destination(kind, name, dest):
@@ -203,7 +163,8 @@ def build(dest, cache, zig):
         out = dest / "app" / name
         out.parent.mkdir(parents=True, exist_ok=True)
         shutil.copyfile(ROOT / name, out)
-    shutil.copyfile(WIN / "boot.py", dest / "app/boot.py")
+    (dest / "app/windows").mkdir(exist_ok=True)
+    shutil.copyfile(WIN / "engine.lock", dest / "app/windows/engine.lock")
     shutil.copyfile(ROOT / "README.md", dest / "app/README.md")
     for name in SOURCES:
         shutil.copyfile(WIN / name, dest / "app/windows" / name)

@@ -18,7 +18,7 @@ int WINAPI wWinMain(HINSTANCE app, HINSTANCE prev, PWSTR args, int show) {
     if (!tail) return 1;
     *tail = 0;
     if (FAILED(StringCchPrintfW(exe, CAP, L"%ls\\runtime\\pythonw.exe", root)) ||
-        FAILED(StringCchPrintfW(script, CAP, L"%ls\\app\\boot.py", root)) ||
+        FAILED(StringCchPrintfW(script, CAP, L"%ls\\app\\portable_boot.py", root)) ||
         FAILED(StringCchPrintfW(command, CAP, L"\"%ls\" -I -B -X utf8 \"%ls\" %ls", exe, script, args))) {
         return problem(L"路径太长，请将整个软件目录移到磁盘根目录后重试。");
     }

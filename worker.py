@@ -205,7 +205,7 @@ def work(job, abort, synth=None):
 
 def main():
     if BUNDLED:
-        from win_engine import activate, prepare
+        from portable_engine import activate, prepare
 
         if sys.argv[1] == "setup":
             path = prepare(sys.argv[2], status)

@@ -14,7 +14,12 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent
 WINDOWS = os.name == "nt"
-BUNDLED = WINDOWS and (ROOT.parent / "runtime" / "python312._pth").is_file()
+RUNTIME = ROOT.parent / "runtime"
+BUNDLED = (
+    (RUNTIME / "python312._pth").is_file()
+    if WINDOWS
+    else (ROOT / "ubuntu/engine.lock").is_file() and (RUNTIME / "bin/python3.12").is_file()
+)
 DATA_ROOT = (
     Path(os.getenv("LOCALAPPDATA", Path.home() / "AppData/Local")) / "VoiceDubStudio"
     if WINDOWS
@@ -26,7 +31,7 @@ FONT = "Microsoft YaHei" if WINDOWS else "Noto Sans CJK SC"
 
 def executable(name):
     if BUNDLED and name in ("ffmpeg", "ffprobe"):
-        return str(ROOT.parent / "media" / (name + ".exe"))
+        return str(ROOT.parent / "media" / (name + ".exe" if WINDOWS else name))
     if WINDOWS and name == "nvidia-smi":
         # Avoid resolving an executable from the current working directory.
         paths = [
@@ -40,7 +45,9 @@ def executable(name):
 def worker_exe():
     import sys
 
-    return str(ROOT.parent / "runtime/python.exe") if BUNDLED else sys.executable
+    if BUNDLED:
+        return str(ROOT.parent / "runtime" / ("python.exe" if WINDOWS else "bin/python3.12"))
+    return sys.executable
 
 
 HOME = Path(os.getenv("DUBBING_HOME", DATA_ROOT)).expanduser().resolve()

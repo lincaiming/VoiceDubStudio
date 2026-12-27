@@ -317,6 +317,20 @@ class StudioTests(unittest.TestCase):
         win.import_paths([self.video])
         app.processEvents()
         self.assertEqual(win.table.rowCount(), 2)
+        if c.BUNDLED:
+            # Verify Qt can really decode a frame, not only show the FFmpeg CLI poster.
+            from PyQt6.QtCore import QEventLoop, QTimer
+            from PyQt6.QtMultimedia import QMediaPlayer
+
+            loop = QEventLoop()
+            win.view.sink.videoFrameChanged.connect(lambda frame: loop.quit() if frame.isValid() else None)
+            win.view.media.play()
+            if not win.view.sink.videoFrame().isValid():
+                QTimer.singleShot(9000, loop.quit)
+                loop.exec()
+            win.view.media.pause()
+            self.assertEqual(win.view.media.error(), QMediaPlayer.Error.NoError)
+            self.assertTrue(win.view.sink.videoFrame().isValid())
         win.sizes["1.7B"].click()
         self.assertEqual(win.opt["size"], "1.7B")
         win.words.setPlainText("第一句。")

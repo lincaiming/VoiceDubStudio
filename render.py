@@ -1,6 +1,7 @@
 """Time-fit speech to subtitle windows, then mux video, captions and speech."""
 
 import os
+import shutil
 import subprocess as sp
 import time
 import unicodedata
@@ -10,7 +11,7 @@ from pathlib import Path
 
 import numpy as np
 
-from core import FONT, NO_CONSOLE, WINDOWS, executable, probe, run, srt
+from core import BUNDLED, FONT, NO_CONSOLE, ROOT, WINDOWS, executable, probe, run, srt
 
 RATE = 48000
 
@@ -340,7 +341,12 @@ def video_export(src, dst, rows, mixpath, mode, info, start, ms, preview, progre
     else:
         filters = ["pad=ceil(iw/2)*2:ceil(ih/2)*2"]
         if mode == "burn":
-            filters.append("ass=track.ass")
+            if BUNDLED and not WINDOWS:
+                # Keep arbitrary user paths out of the FFmpeg filter expression.
+                shutil.copytree(ROOT.parent / "fonts", tmp / "fonts")
+                filters.append("ass=track.ass:fontsdir=fonts")
+            else:
+                filters.append("ass=track.ass")
         cmd += [
             "-vf",
             ",".join(filters),

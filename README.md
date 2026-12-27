@@ -1,50 +1,37 @@
 # VoiceDubStudio
 
-**[下载 Windows 免安装版 · VoiceDubStudio-1.1.0-Win64.zip](https://github.com/lincaiming/VoiceDubStudio/releases/download/v1.1.0/VoiceDubStudio-1.1.0-Win64.zip)**　约 136 MiB　[SHA-256 校验文件](https://github.com/lincaiming/VoiceDubStudio/releases/download/v1.1.0/VoiceDubStudio-1.1.0-Win64.zip.sha256)　[全部版本](https://github.com/lincaiming/VoiceDubStudio/releases)
+**[下载 Windows 和 Ubuntu 免安装版](https://github.com/lincaiming/VoiceDubStudio/releases)**
 
-Windows 10 1809 及以上或 Windows 11，适用于 x64 电脑。完整解压后双击 **VoiceDubStudio.exe**，无需配置开发环境。首次配音需联网下载引擎和模型。
-
-Local-first desktop video dubbing studio with Qwen3-TTS voice cloning, subtitle timing, and FFmpeg export. Python 3.12 · PyQt6.
-
-**一段录音保存一次，一集视频导入一次。** 选择自己的音色，将视频和带时间轴的字幕拖入窗口，点击「一键合成」即可导出普通话配音视频。支持在原字幕时间内调整旁白节奏、试听片头、单句重配和续做。
-
-## Windows 10 / 11 免安装版
-
-请使用上方的 **Win64.zip** 下载链接。GitHub 的绿色 Code 按钮下载的是开发源码。
-
-1. 右键 ZIP 选择「全部提取」。保留同目录下的 `app`、`media`、`runtime` 和 `licenses`。
-2. 双击 **VoiceDubStudio.exe**。已自带 Python 3.12、PyQt6、媒体处理工具和所用的运行库，无需管理员权限。打开界面、管理音色、导入视频和调整字幕都可在断网时使用。
-3. 首次使用先在「音色库」中保存自己的录音，然后导入视频和字幕，点击「试听片头」或「一键合成」。确认后程序会下载所选设备的引擎和缺失的模型，完成后自动继续原任务。以后可在设置中选择「仅使用本地权重」。
-4. 更新时将新版解压到新文件夹。音色、引擎和模型保存在用户目录，不要将个人数据目录发给别人。
-
-| 首次下载 | 下载量 | 使用条件 |
+| 电脑系统 | 下载文件 | 解压后双击 |
 | --- | --- | --- |
-| CPU 引擎 | 约 377 MB | 未检测到 NVIDIA 显卡时默认使用，生成语音较慢 |
-| NVIDIA 引擎 | 约 3.05 GB | PyTorch 2.8.0 cu126，适合 RTX 3090 等兼容显卡，需可用的 NVIDIA 驱动 |
-| 0.6B 或 1.7B 模型 | 约 2.52 GB 或 4.54 GB | 按需下载，CPU 和显卡共用模型与音色 |
+| Windows 10 1809 及以上或 Windows 11，x64 | VoiceDubStudio-1.2.0-Win64.zip | `VoiceDubStudio.exe` |
+| Ubuntu 22.04 桌面版，x86_64 | VoiceDubStudio-1.2.0-Ubuntu22.04-x86_64.tar.gz | `VoiceDubStudio` |
 
-下载引擎使用 PyPI 和 PyTorch 官方源，权重可选魔搭或 Hugging Face。系统盘建议预留 20 GB，输出目录另需成片空间。引擎下载支持续传和 SHA-256 校验。更换计算设备会准备另一套对应引擎。遇到驱动不兼容可在「设置」切换到 CPU。
+两个版本都能以普通用户身份启动。压缩包包含独立的 Python 3.12、PyQt6、FFmpeg 和 FFprobe。无需安装应用、配置环境、输入命令或使用管理员权限。
 
-本包未签名。请核对来源和同名 `.sha256` 文件，保留系统安全防护。启动失败时检查是否已完整解压，并查看 `%LOCALAPPDATA%\VoiceDubStudio\startup.log`。精简系统和 Windows N 版可能需补充系统媒体组件。中文界面及烧录字幕使用微软雅黑，需安装中文字体。
+**一段录音保存一次，一集视频导入一次。** 选择本地音色，把视频与带时间轴的字幕拖入窗口，点击「一键合成」即可导出普通话配音视频。支持 0.6B 与 1.7B 切换、按句对时、试听片头、单句重配和续做。
 
-v1.1.0 已在 Windows Server 2022 x64 上[完成发布测试](https://github.com/lincaiming/VoiceDubStudio/actions/runs/52104754326)。测试覆盖中文路径解压和启动、24 项自动化测试，以及 CPU 引擎安装和组件加载。尚未在 Windows 10 实机或 RTX 3090 上验证完整配音流程。
+## 解压即用
 
-## Ubuntu 安装和启动
+1. Windows 右键 ZIP 选择「全部提取」。Ubuntu 用自带的归档管理器将 tar.gz 解压到主目录。打开解压后的文件夹，双击表格中的程序。请保留旁边的所有文件和子目录。GitHub 的 Code 和 Source code 按钮用于下载开发源码。
+2. 打开界面、导入素材、保存音色、编辑字幕和预览原片均可断网使用。首次配音时，程序会提示下载所选设备的推理引擎和缺少的模型。点击确认后自动下载并继续任务。准备好后可选「仅使用本地权重」离线配音。
+3. 新版本解压到新文件夹即可。音色、引擎、已下载模型保存在用户目录。同一用户的已有资源会继续使用。分享软件请转发原始压缩包，不要转发自己的数据目录。
 
-适用于 Ubuntu 22.04 / 24.04、x86-64、Python 3.12 桌面环境。NVIDIA 显卡建议先用 `nvidia-smi` 检查驱动。建议预留 20 GB 以上磁盘空间，供两套模型、运行库、下载缓存和成片使用。
+| 首次使用时按需下载 | Windows | Ubuntu 22.04 |
+| --- | ---: | ---: |
+| CPU 引擎 | 约 377 MB | 约 336 MB |
+| NVIDIA 引擎 | 约 3.05 GB | 约 3.53 GB |
+| 0.6B 模型 | 约 2.52 GB | 约 2.52 GB |
+| 1.7B 模型 | 约 4.54 GB | 约 4.54 GB |
 
-```bash
-sudo apt update
-sudo apt install -y git python3-venv ffmpeg sox fonts-noto-cjk libseccomp2 libxcb-cursor0 libxcb-xinerama0 libxcb-icccm4 libxcb-keysyms1 libxkbcommon-x11-0 libegl1 libgl1 libpulse0 libasound2
-git clone https://github.com/lincaiming/VoiceDubStudio.git
-cd VoiceDubStudio
-bash install.sh
-bash run.sh
-```
+选择一个计算设备和一个模型即可开始。NVIDIA 模式使用 PyTorch 2.8.0 cu126，需可用的显卡驱动。未检测到 NVIDIA 显卡会默认选择 CPU，生成较慢。更换设备时会准备其对应的引擎，模型与音色共用。引擎来自 PyPI 和 PyTorch 官方源，支持断点续传和 SHA-256 校验。模型可选魔搭或 Hugging Face。建议为用户数据预留 20 GB 以上，成片另计。
 
-Ubuntu 24.04 的音频库包名可能为 `libasound2t64`，请用该名称替换 `libasound2`。不要用 sudo 运行安装脚本和应用。安装脚本在项目内创建独立环境。没有 Python 3.12 时，会使用 uv 获取 Python 3.12。安装完成后，可以从系统应用菜单搜索 **VoiceDubStudio**。移动目录后需要重新安装以更新启动器。
+### 无法打开时
 
-默认使用 CUDA。安装脚本根据驱动报告的最高 CUDA 版本选择 PyTorch。支持 12.6 及以上时使用 2.8.0 cu126，支持 11.8 至 12.5 时使用 2.7.1 cu118。安装过程会检查显卡矩阵运算。仅在 CPU 上运行时，改用 `bash install.sh --cpu`。CPU 推理较慢。
+- 两个系统都请先核对下载来源和同名 SHA-256 校验文件，完整解压后再打开。不要关闭安全防护。
+- Windows 程序未做数字签名，系统可能提示发布者未知。启动异常日志位于 `%LOCALAPPDATA%\VoiceDubStudio\startup.log`。精简版、N 版系统可能缺少媒体组件。中文界面及烧录字幕需中文字体。
+- Ubuntu 请在本机主目录运行，避免使用禁止执行的 U 盘或共享盘。使用系统归档管理器重新解压可恢复压缩包内的执行权限。包内含中文字体，不依赖 FUSE。启动异常日志位于 `~/.local/state/VoiceDubStudio/startup.log`。
+- 支持常规 x86-64 桌面系统。无图形界面的服务器及 ARM 设备不在本版本适用范围内。
 
 ## 首次使用
 
@@ -87,6 +74,23 @@ Windows 数据目录为 `%LOCALAPPDATA%\VoiceDubStudio`。Ubuntu 默认数据目
 - 请仅处理本人或已获授权的录音，确认公开传播权限，按照发布平台要求标识合成内容。不要提交音色、项目、模型权重或私人素材到仓库。
 - 只从可信来源导入本地媒体和模型。若遇到 CUDA 显存不足，请释放其他任务的显存或切换到 0.6B。
 
+## 仅供开发者从 Ubuntu 源码运行
+
+适用于 Ubuntu 22.04 / 24.04、x86-64、Python 3.12 桌面环境。NVIDIA 显卡建议先用 `nvidia-smi` 检查驱动。建议预留 20 GB 以上磁盘空间，供两套模型、运行库、下载缓存和成片使用。
+
+```bash
+sudo apt update
+sudo apt install -y git python3-venv ffmpeg sox fonts-noto-cjk libseccomp2 libxcb-cursor0 libxcb-xinerama0 libxcb-icccm4 libxcb-keysyms1 libxkbcommon-x11-0 libegl1 libgl1 libpulse0 libasound2
+git clone https://github.com/lincaiming/VoiceDubStudio.git
+cd VoiceDubStudio
+bash install.sh
+bash run.sh
+```
+
+Ubuntu 24.04 的音频库包名可能为 `libasound2t64`，请用该名称替换 `libasound2`。不要用 sudo 运行安装脚本和应用。安装脚本在项目内创建独立环境。没有 Python 3.12 时，会使用 uv 获取 Python 3.12。安装完成后，可以从系统应用菜单搜索 **VoiceDubStudio**。移动目录后需要重新安装以更新启动器。
+
+默认使用 CUDA。安装脚本根据驱动报告的最高 CUDA 版本选择 PyTorch。支持 12.6 及以上时使用 2.8.0 cu126，支持 11.8 至 12.5 时使用 2.7.1 cu118。安装过程会检查显卡矩阵运算。仅在 CPU 上运行时，改用 `bash install.sh --cpu`。CPU 推理较慢。
+
 ## 从源码测试
 
 ```bash
@@ -96,6 +100,10 @@ QT_QPA_PLATFORM=offscreen .venv/bin/python -m unittest discover -s tests -v
 自动化测试使用临时目录、合成测试音和纯色短片，无需下载真实模型。覆盖字幕解析、数值朗读、非法时间窗、音色存储、缓存隔离、取消、离线限制、图形界面恢复与三种导出方式。真实音色和 GPU 性能需在相应设备上另行试听验证。
 
 参考文档包括 [Qwen3-TTS](https://github.com/QwenLM/Qwen3-TTS)、[PyTorch 安装版本](https://pytorch.org/get-started/previous-versions/)、[PyQt6](https://pypi.org/project/PyQt6/) 和 [FFmpeg 音视频滤镜](https://ffmpeg.org/ffmpeg-filters.html)。各依赖及模型遵循各自的许可。
+
+## 构建 Ubuntu 22.04 便携包
+
+使用 x86_64 Ubuntu 22.04 构建机，依赖清单及端到端测试见 [双平台构建工作流](.github/workflows/portable.yml)。开发者执行 `python3.12 ubuntu/build.py` 生成 tar.gz 与 SHA-256 校验文件。构建脚本仅打包应用清单中的文件及已核验的第三方运行组件。使用归档内原生启动器的 `--smoke-test` 参数可测试界面和内置工具。用户无需构建。
 
 ## 构建 Windows 便携包
 

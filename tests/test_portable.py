@@ -1,4 +1,4 @@
-"""Package and bootstrap contracts, runnable outside Windows without installing AI."""
+"""Package and bootstrap contracts, runnable on either OS without downloading models."""
 
 import hashlib
 import io
@@ -27,9 +27,9 @@ class Response(io.BytesIO):
 class PortableTests(unittest.TestCase):
     def setUp(self):
         # Load modules only after test_studio has had a chance to set its temporary data path.
-        import win_engine
+        import portable_engine
 
-        self.engine = win_engine
+        self.engine = portable_engine
         temp = tempfile.TemporaryDirectory(prefix="VDS 中文 ")
         self.addCleanup(temp.cleanup)
         self.temp = Path(temp.name)
@@ -80,9 +80,8 @@ class PortableTests(unittest.TestCase):
 
     def test_download_manifest(self):
         w = self.engine
-        self.assertLess(300, w.download_mb("cpu"))
-        self.assertGreater(400, w.download_mb("cpu"))
-        self.assertTrue(2900 < w.download_mb("cuda") < 3400)
+        self.assertTrue(300 < w.download_mb("cpu") < 400)
+        self.assertTrue(2900 < w.download_mb("cuda") < 3800)
         for device in ["cpu", "cuda"]:
             rows = list(w.specs(device))
             self.assertEqual(len(rows), len({u.split("/")[-1] for _, _, u in rows}))
@@ -115,10 +114,39 @@ class PortableTests(unittest.TestCase):
     def test_bundle_paths(self):
         import core
 
-        with patch.object(core, "BUNDLED", True), patch.object(core, "ROOT", self.temp / "app"):
-            self.assertEqual(Path(core.executable("ffmpeg")), self.temp / "media/ffmpeg.exe")
-            self.assertEqual(Path(core.executable("ffprobe")), self.temp / "media/ffprobe.exe")
-            self.assertEqual(Path(core.worker_exe()), self.temp / "runtime/python.exe")
+        for win in (False, True):
+            with (
+                self.subTest(windows=win),
+                patch.object(core, "BUNDLED", True),
+                patch.object(core, "WINDOWS", win),
+                patch.object(core, "ROOT", self.temp / "app"),
+            ):
+                for name in ("ffmpeg", "ffprobe"):
+                    binary = name + ".exe" if win else name
+                    self.assertEqual(Path(core.executable(name)), self.temp / "media" / binary)
+                exe = "python.exe" if win else "bin/python3.12"
+                self.assertEqual(Path(core.worker_exe()), self.temp / "runtime" / exe)
+
+    def test_platform_specific_wheels(self):
+        for dev in ("cpu", "cuda"):
+            names = [url.rsplit("/", 1)[-1] for _, _, url in self.engine.specs(dev)]
+            if os.name == "nt":
+                self.assertTrue(all(s.endswith(("win_amd64.whl", "-any.whl")) for s in names))
+            else:
+                self.assertTrue(all(s.endswith(("x86_64.whl", "-any.whl")) for s in names))
+                for pkg in ("nvidia_cudnn_", "nvidia_cublas_", "triton-"):
+                    self.assertEqual(any(s.startswith(pkg) for s in names), dev == "cuda")
+
+    @unittest.skipIf(os.name == "nt", "POSIX tools only")
+    def test_executable_bits(self):
+        info = zipfile.ZipInfo("triton/bin/tool")
+        info.external_attr = 0o100755 << 16
+        with zipfile.ZipFile(self.dest, "w") as z:
+            z.writestr(info, "test")
+            z.writestr("pkg/example.txt", "test")
+        self.engine.unpack(self.dest, self.temp)
+        self.assertTrue(os.access(self.temp / "triton/bin/tool", os.X_OK))
+        self.assertFalse(os.access(self.temp / "pkg/example.txt", os.X_OK))
 
     def test_setup_does_not_read_user_projects(self):
         import core
@@ -128,7 +156,7 @@ import studio
 from unittest.mock import patch
 from PyQt6.QtCore import QProcess
 app=studio.app_create()
-with patch.object(studio,"WINDOWS",True), patch.object(studio,"BUNDLED",True), patch.object(studio,"device_label",return_value=None), patch.object(studio,"msg",return_value=True):
+with patch.object(studio,"BUNDLED",True), patch.object(studio,"device_label",return_value=None), patch.object(studio,"msg",return_value=True):
     w=studio.Window()
     assert w.opt["device"]=="cpu"
     w.opt["source"]="offline"
