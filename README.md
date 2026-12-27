@@ -1,11 +1,11 @@
 # VoiceDubStudio
 
-**[v1.4.0 双平台免安装版](https://github.com/lincaiming/VoiceDubStudio/releases/tag/v1.4.0)**　[全部版本](https://github.com/lincaiming/VoiceDubStudio/releases)
+**[v1.5.0 双平台免安装版](https://github.com/lincaiming/VoiceDubStudio/releases/tag/v1.5.0)**　[全部版本](https://github.com/lincaiming/VoiceDubStudio/releases)
 
 | 电脑系统 | 直接下载 | 解压后双击 |
 | --- | --- | --- |
-| Windows 10 1809 及以上或 Windows 11，x64 | [VoiceDubStudio-1.4.0-Win64.zip](https://github.com/lincaiming/VoiceDubStudio/releases/download/v1.4.0/VoiceDubStudio-1.4.0-Win64.zip) · 136 MiB · [校验](https://github.com/lincaiming/VoiceDubStudio/releases/download/v1.4.0/VoiceDubStudio-1.4.0-Win64.zip.sha256) | `VoiceDubStudio.exe` |
-| Ubuntu 22.04 桌面版，x86_64 | [VoiceDubStudio-1.4.0-Ubuntu22.04-x86_64.tar.gz](https://github.com/lincaiming/VoiceDubStudio/releases/download/v1.4.0/VoiceDubStudio-1.4.0-Ubuntu22.04-x86_64.tar.gz) · 156 MiB · [校验](https://github.com/lincaiming/VoiceDubStudio/releases/download/v1.4.0/VoiceDubStudio-1.4.0-Ubuntu22.04-x86_64.tar.gz.sha256) | `VoiceDubStudio` |
+| Windows 10 1809 及以上或 Windows 11，x64 | [VoiceDubStudio-1.5.0-Win64.zip](https://github.com/lincaiming/VoiceDubStudio/releases/download/v1.5.0/VoiceDubStudio-1.5.0-Win64.zip) · 136 MiB · [校验](https://github.com/lincaiming/VoiceDubStudio/releases/download/v1.5.0/VoiceDubStudio-1.5.0-Win64.zip.sha256) | `VoiceDubStudio.exe` |
+| Ubuntu 22.04 桌面版，x86_64 | [VoiceDubStudio-1.5.0-Ubuntu22.04-x86_64.tar.gz](https://github.com/lincaiming/VoiceDubStudio/releases/download/v1.5.0/VoiceDubStudio-1.5.0-Ubuntu22.04-x86_64.tar.gz) · 156 MiB · [校验](https://github.com/lincaiming/VoiceDubStudio/releases/download/v1.5.0/VoiceDubStudio-1.5.0-Ubuntu22.04-x86_64.tar.gz.sha256) | `VoiceDubStudio` |
 
 两个版本都能以普通用户身份启动。压缩包包含独立的 Python 3.12、PyQt6、FFmpeg 和 FFprobe。无需安装应用、配置环境、输入命令或使用管理员权限。
 
@@ -29,13 +29,13 @@
 
 **English** · Extract the full archive for your operating system and start VoiceDubStudio. Select English in the top bar. Add an authorized voice sample and its transcript under Voices. Import a video and timed SRT or VTT subtitles. Choose Preview intro, then Dub & export. Voice synthesis stays in Mandarin.
 
-## 已有 v1.3.0 免安装版
+## 已有 v1.4.0 免安装版
 
-两个平台可以共用轻量更新包  [VoiceDubStudio-1.4.0-App.zip](https://github.com/lincaiming/VoiceDubStudio/releases/download/v1.4.0/VoiceDubStudio-1.4.0-App.zip) · [校验](https://github.com/lincaiming/VoiceDubStudio/releases/download/v1.4.0/VoiceDubStudio-1.4.0-App.zip.sha256)。这个小包只包含应用文件，首次使用请下载上表中的完整包。
+两个平台可以共用轻量更新包  [VoiceDubStudio-1.5.0-App.zip](https://github.com/lincaiming/VoiceDubStudio/releases/download/v1.5.0/VoiceDubStudio-1.5.0-App.zip) · [校验](https://github.com/lincaiming/VoiceDubStudio/releases/download/v1.5.0/VoiceDubStudio-1.5.0-App.zip.sha256)。这个小包只包含应用文件，首次使用请下载上表中的完整包。
 
 1. 退出程序，将启动程序旁的 `app` 文件夹改名为 `app.previous` 备份。已有同名备份时请另取名字。
 2. 把更新包里的 `app` 文件夹放回原位置。确认 `app/studio.py` 存在，避免多套一层目录。保留 `runtime`、`media` 和其他所有文件。
-3. 双击原启动程序，核对窗口顶部为 v1.4.0。要回退时，先退出，移走新版 `app`，将备份改回 `app`。升级不移动音色、引擎和模型。
+3. 双击原启动程序，核对窗口顶部为 v1.5.0。要回退时，先退出，移走新版 `app`，将备份改回 `app`。升级不移动音色、引擎和模型。
 
 设置里可以分别指定引擎根目录和模型目录。更改路径不会搬移文件。迁移资源时请先退出软件，复制完整目录后在设置中选中副本，确认“资源已就绪”再处理原目录。引擎只在相同操作系统和兼容的运行环境中复用。
 
@@ -60,6 +60,17 @@
 - Windows 程序未做数字签名，系统可能提示发布者未知。启动异常日志位于 `%LOCALAPPDATA%\VoiceDubStudio\startup.log`。精简版、N 版系统可能缺少媒体组件。中文界面及烧录字幕需中文字体。
 - Ubuntu 请在本机主目录运行，避免使用禁止执行的 U 盘或共享盘。使用系统归档管理器重新解压可恢复压缩包内的执行权限。包内含中文字体，不依赖 FUSE。启动异常日志位于 `~/.local/state/VoiceDubStudio/startup.log`。
 - 支持常规 x86-64 桌面系统。无图形界面的服务器及 ARM 设备不在本版本适用范围内。
+
+## 从手机录音制作音色
+
+1. 将手机录音复制到电脑。打开「音色库」→「添加音色」，拖入一个本地文件，或点击「导入手机录音」。支持 M4A、WAV、MP3、AAC、FLAC、OGG、Opus、AMR、3GP 和 CAF，具体编码需 FFmpeg 支持。
+2. 软件按音量估计首尾静音，保留句间停顿。超过 30 秒时优先在前 30 秒末段的停顿处结束。建议位置可以修改，轻声、背景噪声和音乐可能影响判断。
+3. 在波形上左右拖动框选，拖动两端微调，或输入起点和时长。可选 3～30 秒，建议先试 6～15 秒清晰单人讲话。点击「自动选段」恢复建议范围。
+4. 勾选「循环试听」并点击「试听选段」，确认首尾没有切掉字音。核对原文只包含选段中的话，点击「保存并使用」。同名 TXT 只会预填，截取后需自行校对。
+
+整个编辑过程在本机完成，不依赖 ChatGPT、显卡或配音模型。原始文件保持不变。长录音解码会临时占用本机磁盘空间，关闭音色窗口或切换文件时释放。
+
+![音色库编辑示例，使用合成测试波形](docs/voice-editor.png)
 
 ## 首次使用
 

@@ -48,7 +48,7 @@ def worker_exe():
 HOME = Path(os.getenv("DUBBING_HOME", DATA_ROOT)).expanduser().resolve()
 VIDEO = {".mp4", ".mov", ".mkv", ".webm", ".m4v", ".avi"}
 CAPTIONS = {".srt", ".vtt"}
-AUDIO = {".wav", ".m4a", ".aac", ".flac", ".mp3", ".opus", ".ogg"}
+AUDIO = {".wav", ".m4a", ".aac", ".flac", ".mp3", ".opus", ".ogg", ".3gp", ".amr", ".caf"}
 REFDIR = HOME / "voices"
 CACHE = HOME / "cache"
 PREV = HOME / "previews"

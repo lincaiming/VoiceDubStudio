@@ -43,49 +43,57 @@ def voices():
 
 
 def save_voice(src, name, transcript, start=0, limit=30):
+    if start < 0 or not 3 <= limit <= 30:
+        raise ValueError(tr("请选择 3 至 30 秒的单人录音。"))
+    src = Path(src).resolve()
+    if not src.is_file():
+        raise ValueError(tr("请选择本地录音。"))
+    raw = run(
+        [
+            "ffmpeg",
+            "-v",
+            "error",
+            "-nostdin",
+            "-protocol_whitelist",
+            "file,pipe",
+            "-ss",
+            str(start),
+            "-i",
+            src,
+            "-t",
+            str(limit + 0.1),
+            "-map",
+            "0:a:0",
+            "-vn",
+            "-ac",
+            "1",
+            "-ar",
+            "24000",
+            "-f",
+            "s16le",
+            "-",
+        ],
+        timeout=45,
+    )
+    if len(raw) > 48000 * (limit + 0.05) and limit == 30 and start == 0:
+        raise ValueError(tr("音频超过 30 秒，请指定起点和截取长度，并只填写对应片段的原文。"))
+    return save_pcm(raw[: round(limit * 24000) * 2], name, transcript)
+
+
+def save_pcm(raw, name, transcript):
+    """Persist the exact 24 kHz mono PCM bytes heard in the editor."""
+    if len(raw) > 30 * 48000 or len(raw) % 2:
+        raise ValueError(tr("请选择 3 至 30 秒的单人录音。"))
     name = name.strip()
     transcript = transcript.strip()
     if not name or not transcript:
         raise ValueError(tr("请补充音色名称和与录音一致的文字。"))
     if any(v["name"] == name for v in voices()):
         raise ValueError(tr("音色名称已存在，请换一个名称。"))
-    if start < 0 or not 3 <= limit <= 30:
-        raise ValueError(tr("请选择 3 至 30 秒的单人录音。"))
-    src = Path(src).resolve()
-    if not src.is_file():
-        raise ValueError(tr("请选择本地录音。"))
     ident = uuid.uuid4().hex
     tmp = REFDIR / ("." + ident)
     tmp.mkdir(mode=0o700)
     try:
-        raw = run(
-            [
-                "ffmpeg",
-                "-v",
-                "error",
-                "-nostdin",
-                "-ss",
-                str(start),
-                "-i",
-                src,
-                "-t",
-                str(limit + 0.1),
-                "-map",
-                "0:a:0",
-                "-vn",
-                "-ac",
-                "1",
-                "-ar",
-                "24000",
-                "-f",
-                "s16le",
-                "-",
-            ],
-            timeout=45,
-        )
-        if len(raw) > 48000 * (limit + 0.05) and limit == 30 and start == 0:
-            raise ValueError(tr("音频超过 30 秒，请指定起点和截取长度，并只填写对应片段的原文。"))
-        raw = raw[: round(limit * 24000) * 2]
         sec = len(raw) / 48000
         if sec < 2.98:
             raise ValueError(tr("有效录音不足 3 秒，请重新选择片段。"))

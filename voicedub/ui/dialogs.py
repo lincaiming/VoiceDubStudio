@@ -4,22 +4,22 @@ from PyQt6.QtCore import Qt, QUrl
 from PyQt6.QtGui import QDesktopServices
 from PyQt6.QtWidgets import (
     QDialog,
-    QDoubleSpinBox,
     QFileDialog,
     QFormLayout,
     QLineEdit,
     QListWidget,
     QMessageBox,
     QPlainTextEdit,
+    QScrollArea,
     QWidget,
 )
 
 from .. import engine
 from ..i18n import tr
-from ..library import clear_cache, delete_voice, recognize, save_voice, voicefile, voices
+from ..library import clear_cache, delete_voice, recognize, save_pcm, voicefile, voices
 from ..models import SIZES, model_path, ready
-from ..paths import BUNDLED, HOME, WINDOWS
-from .player import Listen
+from ..paths import AUDIO, BUNDLED, HOME, WINDOWS
+from .clip import ClipEditor
 from .widgets import Choice, box, button, label, line, mark, row
 
 
@@ -61,23 +61,32 @@ def choose_episode(parent, video, subtitle):
     return {new: "new", replace: "replace"}.get(m.clickedButton(), "cancel")
 
 
-class VoiceDialog(QDialog, Listen):
+class VoiceDialog(QDialog):
     def __init__(self, parent, selected):
         super().__init__(parent)
-        self.init_audio()
+        self.setAcceptDrops(True)
         self.setWindowTitle(tr("音色库"))
-        self.resize(720, 485)
+        screen = self.screen().availableGeometry()
+        self.setMinimumSize(660, 400)
+        self.resize(min(882, screen.width() - 32), min(644, screen.height() - 64))
         self.current = selected
         self.file = None
-        layout = box(self, True, 22, 14)
+        layout = box(self, True, 16, 10)
         layout.addLayout(
             row(mark("voice", 21), label("本地音色库", "title"), 1, label("仅保存在这台电脑", "tag"))
         )
-        columns = box(spacing=18)
-        layout.addLayout(columns, 1)
+        scroll = QScrollArea()
+        scroll.setFrameShape(QScrollArea.Shape.NoFrame)
+        scroll.setWidgetResizable(True)
+        contents = QWidget()
+        columns = box(contents, spacing=18)
+        scroll.setWidget(contents)
+        contents.setAutoFillBackground(False)
+        scroll.viewport().setAutoFillBackground(False)
+        layout.addWidget(scroll, 1)
         left = box(vertical=True, spacing=9)
         self.list = QListWidget()
-        self.list.setFixedWidth(185)
+        self.list.setFixedWidth(155)
         self.list.currentRowChanged.connect(self.changed)
         self.add = button("添加音色", "plus", "mint")
         self.add.clicked.connect(self.new)
@@ -92,39 +101,24 @@ class VoiceDialog(QDialog, Listen):
         self.name.setPlaceholderText(tr("音色名称，例如我的讲解声"))
         self.name.setMaxLength(45)
         right.addWidget(self.name)
-        self.pick = button("选择参考录音", "folder")
+        self.pick = button("导入手机录音", "folder")
         self.pick.clicked.connect(self.choose)
-        self.test = button("试听", "audio", "flat")
-        self.test.clicked.connect(self.sample)
-        right.addLayout(row((self.pick, 1), self.test))
-        self.start = QDoubleSpinBox()
-        self.start.setRange(0, 86400)
-        self.start.setDecimals(2)
-        self.start.setSuffix(tr(" 秒"))
-        self.length = QDoubleSpinBox()
-        self.length.setRange(3, 30)
-        self.length.setValue(30)
-        self.length.setSuffix(tr(" 秒"))
-        self.period = QWidget()
-        bx = box(self.period)
-        bx.addLayout(
-            row(label("起点", "muted"), (self.start, 1), label("最长截取", "muted"), (self.length, 1))
-        )
-        right.addWidget(self.period)
+        right.addLayout(row((self.pick, 1), label("M4A · WAV · MP3 · AAC", "small")))
+        self.clip = ClipEditor()
+        right.addWidget(self.clip, 2)
         right.addWidget(label("对应的录音原文", "muted"))
         self.text = QPlainTextEdit()
         self.text.setPlaceholderText(tr("只填写参考录音中实际说过的话。音频旁有同名 TXT 文件时可自动读取。"))
         right.addWidget(self.text, 1)
-        self.hint = label("", "small")
-        self.hint.setWordWrap(True)
-        right.addWidget(self.hint)
-        self.start.valueChanged.connect(self.trim_hint)
-        self.length.valueChanged.connect(self.trim_hint)
+        self.text.setMinimumHeight(58)
+        self.text.setAcceptDrops(False)
+        self.name.setAcceptDrops(False)
         layout.addWidget(line())
         self.remove = button("删除音色", "remove", "remove")
         self.remove.clicked.connect(self.delete)
         self.save = button("保存并使用", "tick", "main")
         self.save.clicked.connect(self.commit)
+        self.clip.valid.connect(self.save.setEnabled)
         cancel = button("取消")
         cancel.clicked.connect(self.reject)
         layout.addLayout(row(self.remove, 1, cancel, self.save))
@@ -143,8 +137,7 @@ class VoiceDialog(QDialog, Listen):
             self.new()
 
     def changed(self, i):
-        self.player.stop()
-        self.period.setVisible(i < 0)
+        self.clip.clear()
         self.remove.setVisible(i >= 0)
         self.name.setReadOnly(i >= 0)
         self.text.setReadOnly(i >= 0)
@@ -153,11 +146,8 @@ class VoiceDialog(QDialog, Listen):
             self.name.clear()
             self.text.clear()
             self.file = None
-            self.pick.setText(tr("选择参考录音"))
+            self.pick.setText(tr("导入手机录音"))
             self.pick.setEnabled(True)
-            self.start.setValue(0)
-            self.length.setValue(30)
-            self.hint.setText(tr("建议使用 6～15 秒清晰单人语音。仅使用本人或已获授权的录音。"))
             self.save.setText(tr("保存并使用"))
         else:
             v = self.items[i]
@@ -168,50 +158,50 @@ class VoiceDialog(QDialog, Listen):
             self.pick.setEnabled(False)
             self.text.setPlainText(v["text"])
             self.save.setText(tr("使用此音色"))
-            self.hint.setText(
-                tr(
-                    "已在本机保存参考音频和原文，可供两个模型复用。删除会一并清除该音色的缓存和试听文件，已导出的成片保留。"
-                )
-            )
+            self.clip.load(self.file, editable=False)
+
+    def dragEnterEvent(self, event):
+        urls = event.mimeData().urls()
+        if len(urls) == 1 and urls[0].isLocalFile() and Path(urls[0].toLocalFile()).suffix.lower() in AUDIO:
+            event.acceptProposedAction()
+
+    def dropEvent(self, event):
+        self.new()
+        self.use_file(Path(event.mimeData().urls()[0].toLocalFile()))
+        event.acceptProposedAction()
 
     def new(self):
-        self.list.setCurrentRow(-1)
-        self.changed(-1)
+        if self.list.currentRow() < 0:
+            self.changed(-1)
+        else:
+            self.list.setCurrentRow(-1)
 
     def choose(self):
         f, _ = QFileDialog.getOpenFileName(
-            self, tr("选择录音"), "", tr("录音 (*.wav *.mp3 *.m4a *.flac *.ogg *.opus *.aac);;所有文件 (*)")
+            self,
+            tr("选择录音"),
+            "",
+            tr("录音 ({types});;所有文件 (*)", types=" ".join("*" + ext for ext in sorted(AUDIO))),
         )
         if f:
             self.use_file(Path(f))
 
     def use_file(self, path):
+        previous = self.file
         self.file = path
         self.pick.setText(
             self.pick.fontMetrics()
             .elidedText(path.name, Qt.TextElideMode.ElideMiddle, 240)
             .replace("&", "&&")
         )
-        if not self.name.text():
+        if not self.name.text() or (previous and self.name.text() == previous.stem):
             self.name.setText(path.stem)
-        self.start.setValue(0)
-        self.length.setValue(30)
+        self.clip.load(path)
         self.text.clear()
         try:
             self.text.setPlainText(recognize(path))
         except Exception as e:
             msg(self, e)
-
-    def sample(self):
-        if self.player.isPlaying():
-            self.player.stop()
-            return
-        if not self.file:
-            return self.choose()
-        if self.list.currentRow() < 0:
-            self.listen(self.file, round(1000 * self.start.value()), round(1000 * self.length.value()))
-        else:
-            self.listen(self.file)
 
     def delete(self):
         i = self.list.currentRow()
@@ -228,21 +218,12 @@ class VoiceDialog(QDialog, Listen):
             True,
         ):
             return
-        self.player.stop()
-        self.player.setSource(QUrl())
+        self.clip.stop()
         try:
             delete_voice(v)
             self.refresh()
         except Exception as e:
             msg(self, e)
-
-    def trim_hint(self):
-        if self.file and self.list.currentRow() < 0:
-            self.hint.setText(
-                tr("请试听截取片段，原文只需保留片段内说过的话。")
-                if self.start.value() or self.length.value() < 30
-                else tr("建议使用 6～15 秒清晰单人语音。仅使用本人或已获授权的录音。")
-            )
 
     def commit(self):
         i = self.list.currentRow()
@@ -251,26 +232,28 @@ class VoiceDialog(QDialog, Listen):
         else:
             if not self.file:
                 return msg(self, tr("请先选择参考录音。"))
-            start, length = self.start.value(), self.length.value()
-            if (start or length < 30) and self.text.toPlainText().strip():
-                if not msg(self, tr("从 {start:.2f} 秒起，最多截取 {length:.2f} 秒。\n已试听并确认原文只对应这个片段吗？",
-                                    start=start, length=length), tr("确认片段原文"), True):
+            start, length = self.clip.start.value(), self.clip.length.value()
+            if (start or self.clip.wave.end < len(self.clip.wave.levels)) and self.text.toPlainText().strip():
+                if not msg(
+                    self,
+                    tr(
+                        "从 {start:.2f} 秒起，最多截取 {length:.2f} 秒。\n已试听并确认原文只对应这个片段吗？",
+                        start=start,
+                        length=length,
+                    ),
+                    tr("确认片段原文"),
+                    True,
+                ):
                     self.text.setFocus()
                     return
             try:
-                self.current = save_voice(
-                    self.file,
-                    self.name.text(),
-                    self.text.toPlainText(),
-                    self.start.value(),
-                    self.length.value(),
-                )["id"]
+                self.current = save_pcm(self.clip.samples(), self.name.text(), self.text.toPlainText())["id"]
             except Exception as e:
                 return msg(self, e)
         self.accept()
 
     def done(self, r):
-        self.player.stop()
+        self.clip.clear()
         super().done(r)
 
 

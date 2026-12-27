@@ -6,8 +6,8 @@ from pathlib import Path
 from .i18n import tr
 from .media import probe
 from .paths import AUDIO, CAPTIONS, HOME, VIDEO, digest, read_json, write_json
-from .subtitles import Cue, narration, parse
 from .pipeline import checked_span
+from .subtitles import Cue, narration, parse
 
 
 @dataclass

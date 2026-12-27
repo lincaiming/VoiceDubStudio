@@ -387,6 +387,83 @@ class StudioTests(unittest.TestCase):
             self.assertTrue(win.result.isEnabled())
             self.assertEqual(win.timeline.states[0], ("fast", 1.34))
 
+    def test_recording_edges(self):
+        from voicedub.recording import Recording, suggest
+
+        for levels in (np.ones(299) * 900, np.zeros(700)):
+            with self.assertRaises(ValueError):
+                suggest(levels)
+        levels = np.full(5000, 900.0)
+        levels[2750:2800] = 0
+        self.assertEqual(suggest(levels), (0, 2790))
+        raw = np.full(98013, 900, dtype="<i2").tobytes()
+        recording = Recording()
+        self.addCleanup(recording.close)
+        for chunk in (raw[:17], raw[17:6203], raw[6203:]):
+            recording.append(chunk)
+        _, (a, b) = recording.finish()
+        self.assertEqual(recording.read(a, b), raw)
+
+    def test_phone_editor(self):
+        import io
+
+        from PyQt6.QtCore import QEvent, QEventLoop, QPointF, Qt, QTimer
+        from PyQt6.QtGui import QMouseEvent
+
+        from studio import app_create
+        from voicedub.ui import dialogs
+
+        app = app_create()
+        path = c.HOME / "录音.m4a"
+        samples = np.zeros(8 * 24000)
+        samples[24000:72000] = np.sin(np.arange(48000) * 0.09) * 0.22
+        samples[96000:168000] = np.sin(np.arange(72000) * 0.13) * 0.17
+        r.write_clip(path.with_suffix(".wav"), samples, 24000)
+        media.run(["ffmpeg", "-v", "error", "-i", path.with_suffix(".wav"), "-ar", "44100", "-ac", "2", path])
+        original = path.read_bytes()
+        dialog = dialogs.VoiceDialog(None, "")
+        dialog.new()
+        dialog.show()
+        app.processEvents()
+        editor = dialog.clip
+        loop = QEventLoop()
+        dialog.use_file(path)
+        editor.valid.connect(loop.quit)
+        QTimer.singleShot(5000, loop.quit)
+        loop.exec()
+        w = editor.wave
+        self.assertTrue(dialog.save.isEnabled(), editor.info.text())
+        self.assertTrue(80 <= w.start <= 95 and 705 <= w.end <= 720)
+        suggestion = w.start, w.end
+        for kind, t in [(QEvent.Type.MouseButtonPress, 550), (QEvent.Type.MouseButtonRelease, 150)]:
+            point = QPointF(w.x(t), 44)
+            left = Qt.MouseButton.LeftButton
+            app.sendEvent(w, QMouseEvent(kind, point, point, left, left, Qt.KeyboardModifier.NoModifier))
+        self.assertAlmostEqual(editor.length.value(), 4, delta=0.05)
+        editor.auto.click()
+        self.assertEqual((w.start, w.end), suggestion)
+        editor.length.setValue(2)
+        self.assertFalse(dialog.save.isEnabled())
+        editor.start.setValue(1.2)
+        editor.length.setValue(5.3)
+        editor.loop.setChecked(True)
+        editor.play()
+        self.assertEqual(editor.player.loops(), -1)
+        with wave.open(io.BytesIO(bytes(editor.buffer.data())), "rb") as preview:
+            pcm = preview.readframes(preview.getnframes())
+        editor.stop()
+        self.assertEqual(len(pcm), 530 * 480)
+        self.assertEqual(pcm, editor.recording.read(120, 650))
+        dialog.name.setText("录音测试")
+        dialog.text.setPlainText("测试片段")
+        with patch.object(dialogs, "msg", return_value=True):
+            dialog.commit()
+        voice = next(v for v in library.voices() if v["id"] == dialog.current)
+        self.addCleanup(library.delete_voice, voice)
+        with wave.open(str(library.voicefile(voice)), "rb") as saved:
+            self.assertEqual(saved.readframes(saved.getnframes()), pcm)
+        self.assertEqual(original, path.read_bytes())
+
     def test_trim_confirmation(self):
         from studio import app_create
         from voicedub.ui import dialogs
@@ -396,8 +473,16 @@ class StudioTests(unittest.TestCase):
         dialog.new()
         dialog.use_file(c.HOME / "sample.wav")
         dialog.text.setPlainText("完整原文")
-        dialog.length.setValue(3)
-        with patch.object(dialogs, "msg", return_value=False), patch.object(dialogs, "save_voice") as save:
+        from PyQt6.QtCore import QEventLoop, QTimer
+
+        loop = QEventLoop()
+        dialog.clip.valid.connect(loop.quit)
+        QTimer.singleShot(5000, loop.quit)
+        if dialog.clip.process:
+            loop.exec()
+        self.assertTrue(dialog.save.isEnabled())
+        dialog.clip.length.setValue(3)
+        with patch.object(dialogs, "msg", return_value=False), patch.object(dialogs, "save_pcm") as save:
             dialog.commit()
             save.assert_not_called()
             self.assertEqual(dialog.text.toPlainText(), "完整原文")

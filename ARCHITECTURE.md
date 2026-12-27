@@ -10,6 +10,7 @@
 | 添加主题 | `voicedub/ui/theme.py`、`style.qss` | 为主题指定稳定 ID 和语义颜色。图标、原生控件、自绘区域均从同一调色板取色 |
 | 修改中英文文案 | `voicedub/i18n.py`、`english.py` | 界面用 `tr()`，进度与表格状态用固定代码。文件名、音色名、字幕与朗读稿保持原样 |
 | 调整字幕与读法 | `voicedub/subtitles.py`、`project.py` | `Cue.text` 为原字幕，`Cue.spoken` 为朗读稿。所有起止时间以毫秒计 |
+| 导入与截取录音 | `voicedub/recording.py`、`ui/clip.py`、`ui/waveform.py` | FFmpeg 本地解码一次。以 10 ms 为单位选择左闭右开区间，试听和保存共用 24 kHz 单声道 PCM。波形仅负责显示和鼠标交互 |
 | 修改音色与缓存 | `voicedub/library.py`、`paths.py` | 音色签名、模型大小、时长和朗读稿共同决定分句缓存。主题和语言不参与计算 |
 | 增加模型、调整引擎 | `voicedub/models.py`、`engine.py`、`resources.py` | 只规划缺失的资源。模型检查和引擎安装互相独立 |
 | 调整推理或分句 | `voicedub/qwen.py`、`pipeline.py` | `generate(cues)` 按输入顺序返回每句的波形与采样率。测试可传入合成测试音 |

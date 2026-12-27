@@ -170,10 +170,10 @@ jobs:
           [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]
           prefix="VoiceDubStudio-$version"
           gh release create "v$version" "$prefix"-Win64.zip{,.sha256} "$prefix"-Ubuntu22.04-x86_64.tar.gz{,.sha256} "$prefix"-App.zip{,.sha256} \
-            --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --title "VoiceDubStudio $version · 首次配音引导与连续制作" \
-            --notes '首次使用提供三步引导和磁盘预检。支持跨集配对确认、截取原文确认、取消后保留复听结果、小窗固定操作栏和独立单句试听。
+            --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --title "VoiceDubStudio $version · 手机录音与波形选段" \
+            --notes '本地音色库支持拖入手机录音，自动识别首尾静音。在波形上框选 3～30 秒，拖动边界微调，查看时长并循环试听。保存前请核对选段原文。保留原录音、已有音色和主题。
           - Windows 10 1809 及以上或 Windows 11 x64 选择 Win64.zip，完整解压后双击 VoiceDubStudio.exe。程序未签名。
           - Ubuntu 22.04 桌面版 x86_64 选择 Ubuntu22.04-x86_64.tar.gz，解压到主目录后双击 VoiceDubStudio。
-          - 已有 v1.3.0 免安装版可只下载 App.zip。关掉程序，先将原 app 改名为 app.previous，再把新 app 目录放到启动程序旁。可还原旧目录回退。App.zip 不能独立启动。
+          - 已有 v1.4.0 免安装版可只下载 App.zip。关掉程序，先将原 app 改名为 app.previous，再把新 app 目录放到启动程序旁。可还原旧目录回退。App.zip 不能独立启动。
           - 新用户首次配音需确认下载所选引擎和模型，之后可离线复用。请仅使用本人或已授权的录音。
-          - For a fresh setup, extract the complete Windows or Ubuntu archive. The App ZIP updates an existing v1.3.0 desktop. Choose English in the top bar. Speech remains in Mandarin.'
+          - For a fresh setup, extract the complete Windows or Ubuntu archive. The App ZIP updates an existing v1.4.0 desktop. Choose English in the top bar. Speech remains in Mandarin.'
