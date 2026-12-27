@@ -1,11 +1,11 @@
 # VoiceDubStudio
 
-**[下载 Windows 和 Ubuntu 免安装版](https://github.com/lincaiming/VoiceDubStudio/releases)**
+**[v1.2.0 双平台免安装版](https://github.com/lincaiming/VoiceDubStudio/releases/tag/v1.2.0)**　[全部版本](https://github.com/lincaiming/VoiceDubStudio/releases)
 
-| 电脑系统 | 下载文件 | 解压后双击 |
+| 电脑系统 | 直接下载 | 解压后双击 |
 | --- | --- | --- |
-| Windows 10 1809 及以上或 Windows 11，x64 | VoiceDubStudio-1.2.0-Win64.zip | `VoiceDubStudio.exe` |
-| Ubuntu 22.04 桌面版，x86_64 | VoiceDubStudio-1.2.0-Ubuntu22.04-x86_64.tar.gz | `VoiceDubStudio` |
+| Windows 10 1809 及以上或 Windows 11，x64 | [VoiceDubStudio-1.2.0-Win64.zip](https://github.com/lincaiming/VoiceDubStudio/releases/download/v1.2.0/VoiceDubStudio-1.2.0-Win64.zip) · 136 MiB · [校验](https://github.com/lincaiming/VoiceDubStudio/releases/download/v1.2.0/VoiceDubStudio-1.2.0-Win64.zip.sha256) | `VoiceDubStudio.exe` |
+| Ubuntu 22.04 桌面版，x86_64 | [VoiceDubStudio-1.2.0-Ubuntu22.04-x86_64.tar.gz](https://github.com/lincaiming/VoiceDubStudio/releases/download/v1.2.0/VoiceDubStudio-1.2.0-Ubuntu22.04-x86_64.tar.gz) · 156 MiB · [校验](https://github.com/lincaiming/VoiceDubStudio/releases/download/v1.2.0/VoiceDubStudio-1.2.0-Ubuntu22.04-x86_64.tar.gz.sha256) | `VoiceDubStudio` |
 
 两个版本都能以普通用户身份启动。压缩包包含独立的 Python 3.12、PyQt6、FFmpeg 和 FFprobe。无需安装应用、配置环境、输入命令或使用管理员权限。
 
@@ -73,6 +73,14 @@ Windows 数据目录为 `%LOCALAPPDATA%\VoiceDubStudio`。Ubuntu 默认数据目
 - 引擎和模型下载进程接收设备、模型目录、型号和来源等参数，不接收录音、台词和视频。配音时使用本地权重，关闭模型库联网功能和 ONNX Runtime 遥测。Linux 在加载推理库前使用 libseccomp 限制网络并验证。Windows 在推理进程内限制 Python 套接字，无法覆盖原生 DLL 的全部行为。如需严格离线，请预先下载并断网运行。
 - 请仅处理本人或已获授权的录音，确认公开传播权限，按照发布平台要求标识合成内容。不要提交音色、项目、模型权重或私人素材到仓库。
 - 只从可信来源导入本地媒体和模型。若遇到 CUDA 显存不足，请释放其他任务的显存或切换到 0.6B。
+
+## 版本验证
+
+[查看 v1.2.0 测试记录](https://github.com/lincaiming/VoiceDubStudio/actions/runs/52107749529)
+
+- Ubuntu 22.04.5 x86_64 通过 26 项自动化测试。在只读中文目录中以普通用户启动，使用程序生成的测试音和 0.6B 模型完成 CPU 配音、字幕对时和 4 秒 MP4 导出。
+- Windows Server 2022 x64 通过 25 项适用测试，跳过 1 项 Linux 执行权限检查。验证了无外部 Python 和 FFmpeg 的启动、视频预览、字幕导出、CPU 引擎下载与组件加载。
+- 暂未在 Windows 10 实机、RTX 3090 或 1.7B 模型上完整验证配音。自动化测试不评估音色相似度。
 
 ## 仅供开发者从 Ubuntu 源码运行
 
