@@ -13,9 +13,11 @@ from PyQt6.QtWidgets import (
 )
 
 from core import (
+    BUNDLED,
     CACHE,
     HOME,
     PREV,
+    WINDOWS,
     Path,
     recognize,
     save_voice,
@@ -197,6 +199,7 @@ class VoiceDialog(QDialog, Listen):
         ):
             return
         self.player.stop()
+        self.player.setSource(QUrl())
         try:
             for p in (CACHE / v["id"], PREV / v["id"], voicefile(v).parent):
                 if p.exists():
@@ -263,7 +266,12 @@ class Settings(QDialog):
         layout.addLayout(f)
         self.modelstate()
         note = label(
-            "可直接选择以前下载模型的 models 目录。首次合成会按所选来源下载缺失的模型。配音进程会禁用互联网连接。",
+            (
+                "首次使用先下载配音引擎，再获取所选模型。选「仅使用本地权重」时不会自动联网。"
+                if BUNDLED
+                else "可直接选择已有的 models 目录。首次合成会按所选来源下载缺失的模型。"
+            )
+            + ("合成使用本地录音和本地权重。" if WINDOWS else "配音进程会禁用互联网连接。"),
             "muted",
         )
         note.setWordWrap(True)

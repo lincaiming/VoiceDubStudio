@@ -9,7 +9,7 @@ from pathlib import Path
 
 import numpy as np
 
-from core import probe, run, srt
+from core import FONT, NO_CONSOLE, executable, probe, run, srt
 
 RATE = 48000
 
@@ -38,7 +38,17 @@ def load_clip(path):
     if rate != RATE:
         from math import gcd
 
-        from scipy.signal import resample_poly
+        try:
+            from scipy.signal import resample_poly
+        except ModuleNotFoundError:
+            # The portable desktop can play and align cached lines before the AI engine is installed.
+            return np.frombuffer(
+                run(
+                    ["ffmpeg", "-v", "error", "-i", path, "-ar", RATE, "-ac", 1, "-f", "f32le", "pipe:1"],
+                    timeout=45,
+                ),
+                "<f4",
+            ).copy()
 
         g = gcd(RATE, rate)
         y = resample_poly(y, RATE // g, rate // g).astype("float32")
@@ -230,7 +240,7 @@ WrapStyle: 2
 ScaledBorderAndShadow: yes
 [V4+ Styles]
 Format: Name,Fontname,Fontsize,PrimaryColour,SecondaryColour,OutlineColour,BackColour,Bold,Italic,Underline,StrikeOut,ScaleX,ScaleY,Spacing,Angle,BorderStyle,Outline,Shadow,Alignment,MarginL,MarginR,MarginV,Encoding
-Style: Main,Noto Sans CJK SC,{size},&H00FFFFFF,&H00FFFFFF,&H00120F0B,&H90000000,-1,0,0,0,100,100,0,0,1,{outline:.1f},0,2,10,10,{margin},1
+Style: Main,{FONT},{size},&H00FFFFFF,&H00FFFFFF,&H00120F0B,&H90000000,-1,0,0,0,100,100,0,0,1,{outline:.1f},0,2,10,10,{margin},1
 [Events]
 Format: Layer,Start,End,Style,Name,MarginL,MarginR,MarginV,Effect,Text
 """
@@ -307,7 +317,17 @@ def video_export(src, dst, rows, mixpath, mode, info, start, ms, preview, progre
         str(dst.resolve()),
     ]
     with (tmp / "ff.log").open("wb") as err:
-        p = sp.Popen(cmd, cwd=tmp, stdout=sp.PIPE, stderr=err, text=True, encoding="utf-8", errors="replace")
+        cmd[0] = executable("ffmpeg")
+        p = sp.Popen(
+            cmd,
+            creationflags=NO_CONSOLE,
+            cwd=tmp,
+            stdout=sp.PIPE,
+            stderr=err,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+        )
         try:
             for line in p.stdout:
                 abort()

@@ -1,0 +1,201 @@
+"""Versioned, per-user Windows engine. No system pip, PATH edits or build tools."""
+
+import hashlib
+import shutil
+import sys
+import time
+import urllib.error
+import urllib.request
+import zipfile
+from pathlib import PurePosixPath
+
+from core import HOME, ROOT
+
+MANIFEST = ROOT / "windows" / "engine.lock"
+
+
+def specs(device):
+    if device not in ("cpu", "cuda"):
+        raise ValueError("请选择显卡或 CPU。")
+    for row in MANIFEST.read_text(encoding="utf-8-sig").splitlines():
+        mode, size, sha, url = row.split()
+        if mode in ("any", device):
+            yield int(size), sha, url
+
+
+def download_mb(device):
+    return round(sum(size for size, _, _ in specs(device)) / 1e6)
+
+
+def engine_dir(device):
+    key = hashlib.sha256("".join(sha for _, sha, _ in specs(device)).encode()).hexdigest()[:12]
+    return HOME / "engines" / f"{device}-{key}"
+
+
+def installed(device):
+    root = engine_dir(device)
+    return all(
+        (root / name).is_file()
+        for name in (
+            ".ready",
+            "torch/__init__.py",
+            "qwen_tts/__init__.py",
+            "transformers/__init__.py",
+            "modelscope/__init__.py",
+        )
+    )
+
+
+def activate(device):
+    if not installed(device):
+        raise RuntimeError("本地配音引擎尚未下载完整，请再次点击合成。")
+    sys.path.insert(0, str(engine_dir(device)))
+
+
+def verified(path, size, sha):
+    if not path.is_file() or path.stat().st_size != size:
+        return False
+    with path.open("rb") as stream:
+        return hashlib.file_digest(stream, "sha256").hexdigest() == sha
+
+
+def fetch(url, path, size, sha, update):
+    """Resume only on a matching range response, then verify the whole wheel."""
+    if not url.startswith(("https://files.pythonhosted.org/", "https://download-r2.pytorch.org/whl/")):
+        raise ValueError("引擎来源不在清单中。")
+    if verified(path, size, sha):
+        update(size)
+        return
+    partial = path.with_suffix(".part")
+    for attempt in range(3):
+        try:
+            if verified(partial, size, sha):
+                partial.replace(path)
+                update(size)
+                return
+            start = partial.stat().st_size if partial.is_file() else 0
+            if start >= size:
+                partial.unlink()
+                start = 0
+            headers = {"Accept-Encoding": "identity"}
+            if start:
+                headers["Range"] = f"bytes={start}-"
+            request = urllib.request.Request(url, headers=headers)
+            with urllib.request.urlopen(request, timeout=60) as res:
+                if res.status == 200:
+                    start = 0
+                elif res.status != 206 or not res.headers.get("Content-Range", "").startswith(
+                    f"bytes {start}-"
+                ):
+                    raise OSError("服务器返回了错误的下载位置。")
+                with partial.open("ab" if start else "wb") as out:
+                    while block := res.read(1024 * 1024):
+                        start += len(block)
+                        if start > size:
+                            raise OSError("下载长度不正确。")
+                        out.write(block)
+                        update(start)
+            if not verified(partial, size, sha):
+                raise OSError("文件校验未通过。")
+            partial.replace(path)
+            return
+        except (OSError, urllib.error.URLError) as exc:
+            if attempt == 2:
+                raise RuntimeError(
+                    f"{path.name} 下载未完成。请检查网络与磁盘后重试，已下载的部分会保留。\n{exc}"
+                ) from exc
+            time.sleep(1 + attempt)
+
+
+def unpack(wheel, root):
+    # The locked wheels store all importable packages at their top level.
+    # CLI scripts and manuals in .data/ aren't part of the desktop runtime.
+    with zipfile.ZipFile(wheel) as z:
+        for member in z.infolist():
+            p = PurePosixPath(member.filename)
+            if (
+                not p.parts
+                or p.is_absolute()
+                or ".." in p.parts
+                or ":" in member.filename
+                or "\\" in member.filename
+            ):
+                raise ValueError("引擎包中含有无效文件名。")
+            if member.is_dir() or p.parts[0].endswith(".data"):
+                continue
+            dest = root.joinpath(*p.parts)
+            dest.parent.mkdir(parents=True, exist_ok=True)
+            with z.open(member) as source, dest.open("wb") as target:
+                shutil.copyfileobj(source, target, 1024 * 1024)
+
+
+def check_imports(device):
+    import onnxruntime
+
+    onnxruntime.disable_telemetry_events()
+    import torch
+    import torchaudio
+    from qwen_tts import Qwen3TTSModel
+    from scipy.signal import resample_poly
+
+    if not Qwen3TTSModel or not resample_poly or not torchaudio.__version__:
+        raise RuntimeError("配音引擎加载失败。")
+    if device == "cuda" and not torch.cuda.is_available():
+        raise RuntimeError("显卡运行库无法使用。请更新 NVIDIA 驱动程序，或到设置中选择 CPU。")
+    try:
+        a = torch.ones((8, 8), device=device)
+        if (a @ a)[0, 0].item() != 8:
+            raise ValueError("运算结果异常")
+    except RuntimeError as exc:
+        raise RuntimeError("计算设备检查失败。请检查显卡驱动或在设置中改用 CPU。\n" + str(exc)) from exc
+
+
+def prepare(device, notify):
+    root = engine_dir(device)
+    if installed(device):
+        return root
+    cache = HOME / "downloads"
+    cache.mkdir(parents=True, exist_ok=True)
+    items = list(specs(device))
+    paths = [cache / url.rsplit("/", 1)[-1].replace("%2B", "+") for _, _, url in items]
+    if root.exists():
+        # Only remove an unfinished versioned application-owned installation.
+        if not (root / ".vds-install").is_file():
+            raise ValueError(f"引擎目录异常，请移走后重试。\n{root}")
+        shutil.rmtree(root)
+    total = sum(size for size, _, _ in items)
+    extra = sum(size for (size, _, _), p in zip(items, paths) if not p.is_file())
+    required = (8_000_000_000 if device == "cuda" else 2_300_000_000) + extra
+    if shutil.disk_usage(cache).free < required:
+        raise ValueError(f"请先在 {HOME.anchor} 盘为引擎预留约 {required / 1e9:.1f} GB 空间。")
+    done = 0
+    last = -1
+    for (size, sha, url), path in zip(items, paths, strict=True):
+
+        def tick(n):
+            nonlocal last
+            pct = int(75 * (done + n) / total)
+            if pct != last:
+                notify(f"下载配音引擎  ·  {(done + n) / 1e6:.0f} / {total / 1e6:.0f} MB", pct)
+                last = pct
+
+        fetch(url, path, size, sha, tick)
+        done += size
+    root.mkdir(parents=True)
+    (root / ".vds-install").touch()
+    for i, p in enumerate(paths):
+        notify(f"解压配音引擎  ·  {i + 1} / {len(paths)}", 75 + int(21 * i / len(paths)))
+        unpack(p, root)
+    notify("正在检查本地推理和计算设备", 97)
+    from offline import isolate
+
+    isolate()
+    sys.path.insert(0, str(root))
+    check_imports(device)
+    (root / ".ready").touch()
+    for p in paths:
+        try:
+            p.unlink(missing_ok=True)
+        except OSError:
+            pass
+    return root

@@ -1,4 +1,4 @@
-"""VoiceDubStudio desktop application for Ubuntu / Python 3.12."""
+"""VoiceDubStudio desktop application for Windows and Ubuntu / Python 3.12."""
 
 import bisect
 import json
@@ -21,6 +21,7 @@ from PyQt6.QtWidgets import (
     QMainWindow,
     QPlainTextEdit,
     QProgressBar,
+    QScrollArea,
     QTableWidget,
     QTableWidgetItem,
     QWidget,
@@ -28,12 +29,15 @@ from PyQt6.QtWidgets import (
 
 from core import (
     AUDIO,
+    BUNDLED,
     CAPTIONS,
     DEFAULTS,
+    FONT,
     HOME,
     ROOT,
     SETTINGS,
     VIDEO,
+    WINDOWS,
     editsfile,
     init,
     narration,
@@ -45,6 +49,7 @@ from core import (
     validate,
     voicefile,
     voices,
+    worker_exe,
     write_json,
 )
 from dialogs import Settings, VoiceDialog, msg
@@ -102,6 +107,8 @@ class Window(QMainWindow, Listen):
         ):
             self.opt["device"] = "cpu"
         self.gpu = device_label()
+        if WINDOWS and not self.gpu:
+            self.opt["device"] = "cpu"
         self.vid = None
         self.sub = None
         self.rows = []
@@ -130,7 +137,17 @@ class Window(QMainWindow, Listen):
     def build(self):
         root = QWidget()
         root.setObjectName("root")
-        self.setCentralWidget(root)
+        rect = self.screen().availableGeometry()
+        if rect.width() < 1060 or rect.height() < 735:
+            scroll = QScrollArea(self)
+            scroll.setWidgetResizable(True)
+            scroll.setFrameShape(QScrollArea.Shape.NoFrame)
+            self.setMinimumSize(min(rect.width() - 24, 760), min(rect.height() - 54, 460))
+            root.setMinimumSize(1020, 680)
+            scroll.setWidget(root)
+            self.setCentralWidget(scroll)
+        else:
+            self.setCentralWidget(root)
         layout = box(root, True, spacing=0)
         header = card("header")
         bar = box(header, margin=(23, 12, 23, 12), spacing=12)
@@ -384,6 +401,7 @@ class Window(QMainWindow, Listen):
             return
         self.view.media.pause()
         self.player.stop()
+        self.player.setSource(QUrl())
         d = VoiceDialog(self, self.opt["voice"])
         if add:
             d.new()
@@ -406,6 +424,10 @@ class Window(QMainWindow, Listen):
             self.listen(voicefile(self.profile[v]))
 
     def preferences(self):
+        self.player.stop()
+        self.player.setSource(QUrl())
+        if self.last == "试听":
+            self.display("原片")
         d = Settings(self, self.opt)
         if d.exec() == QDialog.DialogCode.Accepted:
             self.opt = d.opt
@@ -413,7 +435,8 @@ class Window(QMainWindow, Listen):
             self.refresh_model()
             self.reset_states()
             if d.download:
-                self.launch("download")
+                self.pending = None
+                self.prepare("download")
         else:
             self.reset_states()
 
@@ -564,7 +587,7 @@ class Window(QMainWindow, Listen):
                     font = it.font()
                     font.setPixelSize(12)
                     if j == 1:
-                        font.setFamily("DejaVu Sans Mono")
+                        font.setFamily("Consolas" if WINDOWS else "DejaVu Sans Mono")
                     it.setFont(font)
                 self.table.setItem(i, j, it)
         self.table.blockSignals(False)
@@ -726,6 +749,9 @@ class Window(QMainWindow, Listen):
             return msg(self, e, "请核对字幕时间")
         self.view.media.pause()
         self.player.stop()
+        self.player.setSource(QUrl())
+        if action == "preview" and self.last == "试听":
+            self.display("原片")
         if self.filter.isChecked() and action not in ("line", "redo"):
             self.filter.setChecked(False)
         self.task = dict(
@@ -740,9 +766,34 @@ class Window(QMainWindow, Listen):
             if self.opt["source"] == "offline":
                 return msg(self, "未找到所选模型，请在设置中指定本地模型目录。")
             self.pending = action
-            self.launch("download")
+            self.prepare("download")
         else:
-            self.launch(action)
+            self.prepare(action)
+
+    def prepare(self, action):
+        if BUNDLED:
+            from win_engine import download_mb, installed
+
+            dev = self.opt["device"]
+            if not installed(dev):
+                if self.opt["source"] == "offline":
+                    self.pending = None
+                    return msg(
+                        self,
+                        "尚未安装本地配音引擎。在设置中选择联网来源，点击下载准备引擎后，再切回仅使用本地权重。",
+                    )
+                title = "NVIDIA 显卡" if dev == "cuda" else "CPU"
+                note = f"首次使用{title}，需要下载约 {download_mb(dev)} MB 配音引擎。"
+                if action == "download":
+                    gb = "2.52" if self.opt["size"] == "0.6B" else "4.54"
+                    note += f"随后将下载约 {gb} GB 模型。"
+                note += "\n\n引擎保存在当前用户目录。下载进程不读取录音或视频。继续下载？"
+                if not msg(self, note, "准备本地配音", True):
+                    self.pending = None
+                    return
+                self.after_setup = action
+                return self.launch("setup")
+        self.launch(action)
 
     def launch(self, act):
         self.busy = True
@@ -755,10 +806,14 @@ class Window(QMainWindow, Listen):
         self.abortBtn.setEnabled(True)
         self.update_controls()
         self.status("正在准备模型…" if act == "download" else "正在准备本地合成…", -1)
-        args = ["-u", str(ROOT / "worker.py")]
-        if act == "download":
+        args = ["-X", "utf8", "-B", "-u", str(ROOT / "worker.py")]
+        if act == "setup":
+            self.status("正在准备配音引擎…", -1)
             self.jobfile = None
-            args += ["download", self.opt["models"], self.opt["size"], self.opt["source"]]
+            args += ["setup", self.opt["device"]]
+        elif act == "download":
+            self.jobfile = None
+            args += ["download", self.opt["models"], self.opt["size"], self.opt["source"], self.opt["device"]]
         else:
             self.jobfile = HOME / "jobs" / (uuid.uuid4().hex + ".json")
             write_json(self.jobfile, self.task)
@@ -770,11 +825,13 @@ class Window(QMainWindow, Listen):
         p.readyReadStandardError.connect(self.read_errors)
         p.finished.connect(self.finished)
         p.errorOccurred.connect(self.process_error)
-        p.start(sys.executable, args)
+        p.start(worker_exe(), args)
 
     def process_error(self, code):
         if code == QProcess.ProcessError.FailedToStart:
-            self.error = "无法启动 Python 进程，请重新执行安装脚本。"
+            self.error = (
+                "无法启动工作进程，请完整解压软件包。" if BUNDLED else "无法启动 Python 进程，请检查安装。"
+            )
             self.finished(1, None)
 
     def read_errors(self):
@@ -814,11 +871,11 @@ class Window(QMainWindow, Listen):
             p = self.proc
             QTimer.singleShot(8000, lambda: self.force_stop(p))
         else:
-            self.proc.terminate()
+            self.proc.kill() if WINDOWS else self.proc.terminate()
 
     def force_stop(self, p):
         if self.proc is p and self.stop_requested and self.busy:
-            p.terminate()
+            p.kill() if WINDOWS else p.terminate()
 
     def finished(self, rc, _):
         self.read_events()
@@ -844,6 +901,9 @@ class Window(QMainWindow, Listen):
             return msg(self, hint + cause, "任务未完成")
         act = reply["action"]
         path = Path(reply["path"])
+        if act == "setup":
+            self.launch(self.after_setup)
+            return
         if act == "download":
             self.refresh_model()
             if self.pending:
@@ -882,7 +942,9 @@ class Window(QMainWindow, Listen):
             return
         self.save()
         self.player.stop()
+        self.player.setSource(QUrl())
         self.view.media.stop()
+        self.view.media.setSource(QUrl())
         e.accept()
 
 
@@ -891,7 +953,7 @@ def app_create():
     app = QApplication.instance() or QApplication(sys.argv)
     app.setApplicationName("VoiceDubStudio")
     app.setStyle("Fusion")
-    app.setFont(QFont("Noto Sans CJK SC", 10))
+    app.setFont(QFont(FONT, 10))
     app.setStyleSheet((ROOT / "style.qss").read_text(encoding="utf-8"))
     return app
 

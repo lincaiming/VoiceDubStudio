@@ -4,7 +4,26 @@ Local-first desktop video dubbing studio with Qwen3-TTS voice cloning, subtitle 
 
 **一段录音保存一次，一集视频导入一次。** 选择自己的音色，将视频和带时间轴的字幕拖入窗口，点击「一键合成」即可导出普通话配音视频。支持在原字幕时间内调整旁白节奏、试听片头、单句重配和续做。
 
-## 安装和启动
+## Windows 10 / 11 免安装版
+
+打开 [Windows 版本下载页](https://github.com/lincaiming/VoiceDubStudio/releases)，在附件中选择 **VoiceDubStudio-1.1.0-Win64.zip**。使用 Windows 10 1809 或更新版本的 x64 电脑。GitHub 的绿色 Code 按钮下载的是开发源码。
+
+1. 右键 ZIP 选择「全部提取」。保留同目录下的 `app`、`media`、`runtime` 和 `licenses`。
+2. 双击 **VoiceDubStudio.exe**。已自带 Python 3.12、PyQt6、媒体处理工具和所用的运行库，无需管理员权限。打开界面、管理音色、导入视频和调整字幕都可在断网时使用。
+3. 首次使用先在「音色库」中保存自己的录音，然后导入视频和字幕，点击「试听片头」或「一键合成」。确认后程序会下载所选设备的引擎和缺失的模型，完成后自动继续原任务。以后可在设置中选择「仅使用本地权重」。
+4. 更新时将新版解压到新文件夹。音色、引擎和模型保存在用户目录，不要将个人数据目录发给别人。
+
+| 首次下载 | 下载量 | 使用条件 |
+| --- | --- | --- |
+| CPU 引擎 | 约 377 MB | 未检测到 NVIDIA 显卡时默认使用，生成语音较慢 |
+| NVIDIA 引擎 | 约 3.05 GB | PyTorch 2.8.0 cu126，适合 RTX 3090 等兼容显卡，需可用的 NVIDIA 驱动 |
+| 0.6B 或 1.7B 模型 | 约 2.52 GB 或 4.54 GB | 按需下载，CPU 和显卡共用模型与音色 |
+
+下载引擎使用 PyPI 和 PyTorch 官方源，权重可选魔搭或 Hugging Face。系统盘建议预留 20 GB，输出目录另需成片空间。引擎下载支持续传和 SHA-256 校验。更换计算设备会准备另一套对应引擎。遇到驱动不兼容可在「设置」切换到 CPU。
+
+本包未签名。请核对来源和同名 `.sha256` 文件，保留系统安全防护。启动失败时检查是否已完整解压，并查看 `%LOCALAPPDATA%\VoiceDubStudio\startup.log`。精简系统和 Windows N 版可能需补充系统媒体组件。中文界面及烧录字幕使用微软雅黑，需安装中文字体。
+
+## Ubuntu 安装和启动
 
 适用于 Ubuntu 22.04 / 24.04、x86-64、Python 3.12 桌面环境。NVIDIA 显卡建议先用 `nvidia-smi` 检查驱动。建议预留 20 GB 以上磁盘空间，供两套模型、运行库、下载缓存和成片使用。
 
@@ -55,10 +74,10 @@ Ubuntu 24.04 的音频库包名可能为 `libasound2t64`，请用该名称替换
 
 ## 本地数据与网络
 
-默认数据目录为 `~/.local/share/DubbingStudio`，遵循 XDG_DATA_HOME。可在「设置」中打开。默认成片目录为 `~/Videos/配音成片`。
+Windows 数据目录为 `%LOCALAPPDATA%\VoiceDubStudio`。Ubuntu 默认数据目录为 `~/.local/share/DubbingStudio`，遵循 XDG_DATA_HOME。可在「设置」中打开。默认成片目录为 `~/Videos/配音成片`。
 
 - 音色保存为本机的单声道 WAV 与 JSON。数据未加密，请保护本机账号和备份。删除音色会清除该音色的本地参考副本、缓存与试听文件。原始录音和已导出的成片仍会保留。
-- 安装与模型下载需要联网。下载进程只接收模型目录、型号和下载来源。配音任务在新的 Linux 进程中运行，在加载推理库前使用 libseccomp 限制网络套接字并验证，同时关闭模型库联网功能。保护不可用时停止合成。
+- 引擎和模型下载进程接收设备、模型目录、型号和来源等参数，不接收录音、台词和视频。配音时使用本地权重，关闭模型库联网功能和 ONNX Runtime 遥测。Linux 在加载推理库前使用 libseccomp 限制网络并验证。Windows 在推理进程内限制 Python 套接字，无法覆盖原生 DLL 的全部行为。如需严格离线，请预先下载并断网运行。
 - 请仅处理本人或已获授权的录音，确认公开传播权限，按照发布平台要求标识合成内容。不要提交音色、项目、模型权重或私人素材到仓库。
 - 只从可信来源导入本地媒体和模型。若遇到 CUDA 显存不足，请释放其他任务的显存或切换到 0.6B。
 
@@ -71,3 +90,17 @@ QT_QPA_PLATFORM=offscreen .venv/bin/python -m unittest discover -s tests -v
 自动化测试使用临时目录、合成测试音和纯色短片，无需下载真实模型。覆盖字幕解析、数值朗读、非法时间窗、音色存储、缓存隔离、取消、离线限制、图形界面恢复与三种导出方式。真实音色和 GPU 性能需在相应设备上另行试听验证。
 
 参考文档包括 [Qwen3-TTS](https://github.com/QwenLM/Qwen3-TTS)、[PyTorch 安装版本](https://pytorch.org/get-started/previous-versions/)、[PyQt6](https://pypi.org/project/PyQt6/) 和 [FFmpeg 音视频滤镜](https://ffmpeg.org/ffmpeg-filters.html)。各依赖及模型遵循各自的许可。
+
+## 构建 Windows 便携包
+
+开发者使用 Python 3.12 和 Zig 0.13.0，在已加入 Zig 的 PATH 下运行 `python windows/build.py`，可在 Linux 或 Windows 生成 x64 程序和校验文件。构建脚本只复制列出的应用文件并验证每个下载包的 SHA-256。输出目录为 `dist`，再次构建请用 `--output` 指定新的目录。压缩包内 `app` 目录含应用与启动器源码，`licenses` 目录包含第三方说明。桌面运行库清单见 `windows/desktop.lock`，两个推理环境的清单见 `windows/engine.lock`。仅使用 12 Hz Base 语音接口，不安装 Gradio 演示服务。
+
+Windows PowerShell 下从已解压目录检查启动和导出，不需要私人素材。
+
+```powershell
+$p = Start-Process .\VoiceDubStudio.exe -ArgumentList "--smoke-test" -Wait -PassThru
+$p.ExitCode
+.\runtime\python.exe -X utf8 -B -m unittest discover -s .\app\tests -v
+```
+
+启动测试成功时退出码为 0。GPU 性能、模型生成效果和真实中文音色需要在目标电脑上进一步试听。

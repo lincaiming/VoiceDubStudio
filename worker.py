@@ -10,6 +10,7 @@ import wave
 from pathlib import Path
 
 from core import (
+    BUNDLED,
     CACHE,
     PREV,
     Cue,
@@ -203,6 +204,15 @@ def work(job, abort, synth=None):
 
 
 def main():
+    if BUNDLED:
+        from win_engine import activate, prepare
+
+        if sys.argv[1] == "setup":
+            path = prepare(sys.argv[2], status)
+            emit("done", action="setup", path=str(path))
+            return
+        if sys.argv[1] == "download":
+            activate(sys.argv[5])
     if sys.argv[1] == "download":
         path = ensure_model(*sys.argv[2:5], status)
         emit("done", action="download", path=str(path))
@@ -221,6 +231,8 @@ def main():
     if not job:
         raise ValueError("缺少任务文件，请重新启动配音。")
     abort()
+    if BUNDLED:
+        activate(job["options"]["device"])
     result = work(job, abort)
     emit("done", **result)
 

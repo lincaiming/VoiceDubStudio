@@ -104,7 +104,9 @@ class Narrator:
             torch.set_num_threads(min(8, os.cpu_count() or 4))
             dtype = (
                 torch.bfloat16
-                if "avx512_bf16" in Path("/proc/cpuinfo").read_text(errors="replace")
+                if os.name == "posix"
+                and Path("/proc/cpuinfo").is_file()
+                and "avx512_bf16" in Path("/proc/cpuinfo").read_text(errors="replace")
                 else torch.float32
             )
             notify("正在加载模型 · CPU")

@@ -13,15 +13,37 @@ from dataclasses import dataclass
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent
-HOME = (
-    Path(
-        os.getenv(
-            "DUBBING_HOME", Path(os.getenv("XDG_DATA_HOME", Path.home() / ".local/share")) / "DubbingStudio"
-        )
-    )
-    .expanduser()
-    .resolve()
+WINDOWS = os.name == "nt"
+BUNDLED = WINDOWS and (ROOT.parent / "runtime" / "python312._pth").is_file()
+DATA_ROOT = (
+    Path(os.getenv("LOCALAPPDATA", Path.home() / "AppData/Local")) / "VoiceDubStudio"
+    if WINDOWS
+    else Path(os.getenv("XDG_DATA_HOME", Path.home() / ".local/share")) / "DubbingStudio"
 )
+NO_CONSOLE = getattr(subprocess, "CREATE_NO_WINDOW", 0)
+FONT = "Microsoft YaHei" if WINDOWS else "Noto Sans CJK SC"
+
+
+def executable(name):
+    if BUNDLED and name in ("ffmpeg", "ffprobe"):
+        return str(ROOT.parent / "media" / (name + ".exe"))
+    if WINDOWS and name == "nvidia-smi":
+        # Avoid resolving an executable from the current working directory.
+        paths = [
+            Path(os.getenv("SystemRoot", r"C:\Windows")) / "System32/nvidia-smi.exe",
+            Path(os.getenv("ProgramFiles", r"C:\Program Files")) / "NVIDIA Corporation/NVSMI/nvidia-smi.exe",
+        ]
+        return str(next((p for p in paths if p.is_file()), paths[0]))
+    return name
+
+
+def worker_exe():
+    import sys
+
+    return str(ROOT.parent / "runtime/python.exe") if BUNDLED else sys.executable
+
+
+HOME = Path(os.getenv("DUBBING_HOME", DATA_ROOT)).expanduser().resolve()
 VIDEO = {".mp4", ".mov", ".mkv", ".webm", ".m4v", ".avi"}
 CAPTIONS = {".srt", ".vtt"}
 AUDIO = {".wav", ".m4a", ".aac", ".flac", ".mp3", ".opus", ".ogg"}
@@ -71,7 +93,8 @@ def digest(data):
 
 def run(cmd, **kwargs):
     r = subprocess.run(
-        list(map(str, cmd)),
+        [executable(str(cmd[0])), *map(str, cmd[1:])],
+        creationflags=NO_CONSOLE,
         stdin=subprocess.DEVNULL if "input" not in kwargs else None,
         stdout=subprocess.PIPE,
         stderr=subprocess.PIPE,

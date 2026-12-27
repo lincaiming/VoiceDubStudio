@@ -1,0 +1,32 @@
+VoiceDubStudio 1.1.0 | Windows desktop distribution
+Application sources including GUI, launcher, lock files, and build instructions
+are included in app/ and app/windows/. Rebuild using the instructions in app/README.md.
+Project https://github.com/lincaiming/VoiceDubStudio
+Third-party components remain subject to their individual licenses.
+
+* CPython 3.12.10, Python Software Foundation. See runtime/LICENSE.txt.
+  https://www.python.org/ftp/python/3.12.10/Python-3.12.10.tar.xz
+* PyQt6 6.8.1, Riverbank Computing Limited. GNU GPL version 3.
+  https://pypi.org/project/PyQt6/6.8.1/#files
+  PyQt6-sip 13.10.2, see runtime/Lib/site-packages/pyqt6_sip-*.dist-info.
+  https://pypi.org/project/PyQt6-sip/13.10.2/#files
+* Qt 6.8.2, Qt Group and contributors. See the LGPL license in
+  runtime/Lib/site-packages/PyQt6_Qt6-6.8.2.dist-info/LICENSE and GPL-3.0.txt.
+  https://download.qt.io/archive/qt/6.8/6.8.2/submodules/
+  Includes the Qt Multimedia FFmpeg backend and its shared libraries.
+  https://doc.qt.io/qt-6.8/licensing.html
+  Shared libraries can be replaced by compatible builds. Modification and
+  reverse engineering for debugging those modifications are permitted.
+* FFmpeg command-line programs by FFmpeg developers, Gyan essentials build.
+  See media/LICENSE and media/README.txt. The app invokes them as separate programs.
+  https://www.gyan.dev/ffmpeg/builds/  https://ffmpeg.org/releases/
+* NumPy 1.26.4 and OpenBLAS notices are under numpy-1.26.4.dist-info.
+  https://pypi.org/project/numpy/1.26.4/
+* Microsoft Visual C++ runtime, Microsoft Corporation. See msvc-runtime.txt.
+  https://pypi.org/project/msvc-runtime/
+* PySoX 1.5.0, BSD-3-Clause. See pysox.txt. https://github.com/rabitt/pysox
+
+Qwen3-TTS Base model weights and torch are downloaded separately when requested.
+See app/windows/engine.lock for exact package URLs and hashes. Downloaded packages
+retain their respective notices in their installed distribution directories.
+https://github.com/QwenLM/Qwen3-TTS   https://pytorch.org/

@@ -1,4 +1,4 @@
-"""Restrict an isolated Linux inference worker to Unix-domain sockets, before any ML code is imported."""
+"""Disable network access before importing ML code. Linux adds a kernel-level filter."""
 
 import ctypes as c
 import errno
@@ -7,9 +7,24 @@ import socket
 import sys
 
 
+def _deny_outbound(event, args):
+    if event == "socket.__new__":
+        if args[1] in (socket.AF_INET, socket.AF_INET6):
+            raise PermissionError("配音期间已关闭 Python 网络连接。")
+    elif event in (
+        "socket.getaddrinfo",
+        "socket.gethostbyname",
+        "socket.gethostbyaddr",
+        "socket.connect",
+        "socket.sendto",
+        "socket.sendmsg",
+    ):
+        raise PermissionError("配音期间已关闭 Python 网络连接。")
+
+
 def isolate():
-    if sys.platform != "linux":
-        raise RuntimeError("离线推理需要 Linux。")
+    if sys.platform not in ("linux", "win32"):
+        raise RuntimeError("当前系统不支持此配音引擎。")
     if "torch" in sys.modules or "onnxruntime" in sys.modules:
         raise RuntimeError("必须先完成离线限制，再导入模型。")
     os.environ.update(
@@ -23,6 +38,14 @@ def isolate():
         OPENBLAS_NUM_THREADS="1",
         MKL_NUM_THREADS="6",
     )
+    if sys.platform == "win32":
+        # CPython network calls only. This does not sandbox native DLLs.
+        sys.addaudithook(_deny_outbound)
+        try:
+            socket.socket(socket.AF_INET).close()
+        except PermissionError:
+            return
+        raise RuntimeError("Python 离线保护未生效，已停止合成。")
     try:
         lib = c.CDLL("libseccomp.so.2")
     except OSError as e:

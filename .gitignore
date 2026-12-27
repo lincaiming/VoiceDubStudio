@@ -40,3 +40,9 @@ examples/
 *.tsv
 *.zip
 *.json
+dist/
+*.exe
+*.res
+*.obj
+*.pdb
+.zig-cache/
