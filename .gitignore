@@ -22,6 +22,7 @@ output/
 previews/
 exports/
 examples/
+data/
 *.wav
 *.m4a
 *.mp3
