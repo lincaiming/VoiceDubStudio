@@ -21,7 +21,7 @@
 
 ## 已有 v1.2.0 免安装版
 
-两个平台可以共用 [VoiceDubStudio-1.3.0-App.zip](https://github.com/lincaiming/VoiceDubStudio/releases/download/v1.3.0/VoiceDubStudio-1.3.0-App.zip) · [校验](https://github.com/lincaiming/VoiceDubStudio/releases/download/v1.3.0/VoiceDubStudio-1.3.0-App.zip.sha256)。这个小包只包含应用文件，首次使用请下载上表中的完整包。
+两个平台可以共用约 123 KiB 的 [VoiceDubStudio-1.3.0-App.zip](https://github.com/lincaiming/VoiceDubStudio/releases/download/v1.3.0/VoiceDubStudio-1.3.0-App.zip) · [校验](https://github.com/lincaiming/VoiceDubStudio/releases/download/v1.3.0/VoiceDubStudio-1.3.0-App.zip.sha256)。这个小包只包含应用文件，首次使用请下载上表中的完整包。
 
 1. 退出程序，将启动程序旁的 `app` 文件夹改名为 `app.previous` 备份。已有同名备份时请另取名字。
 2. 把更新包里的 `app` 文件夹放回原位置。确认 `app/studio.py` 存在，避免多套一层目录。保留 `runtime`、`media` 和其他所有文件。
@@ -96,13 +96,15 @@ Windows 数据目录为 `%LOCALAPPDATA%\VoiceDubStudio`。Ubuntu 默认数据目
 
 [架构与模块分工](ARCHITECTURE.md) · [桌面构建与验证记录](https://github.com/lincaiming/VoiceDubStudio/actions/workflows/portable.yml)
 
-### 上一版验证记录
+### v1.3.0 验证记录
 
-[查看 v1.2.0 测试记录](https://github.com/lincaiming/VoiceDubStudio/actions/runs/52107749529)
+[查看本版自动化测试和发布记录](https://github.com/lincaiming/VoiceDubStudio/actions/runs/52111881459)
 
-- Ubuntu 22.04.5 x86_64 通过 26 项自动化测试。在只读中文目录中以普通用户启动，使用程序生成的测试音和 0.6B 模型完成 CPU 配音、字幕对时和 4 秒 MP4 导出。
-- Windows Server 2022 x64 通过 25 项适用测试，跳过 1 项 Linux 执行权限检查。验证了无外部 Python 和 FFmpeg 的启动、视频预览、字幕导出、CPU 引擎下载与组件加载。
-- 暂未在 Windows 10 实机、RTX 3090 或 1.7B 模型上完整验证配音。自动化测试不评估音色相似度。
+- Ubuntu 22.04.5 x86_64 通过 32 项测试。以普通用户启动只读目录内的程序，用人工生成的参考音和真实 0.6B 模型完成了 CPU 配音、字幕对时和 4 秒 MP4 导出。
+- Windows Server 2022 x64 通过 31 项适用测试，跳过 1 项 POSIX 文件权限检查。验证了免安装启动、播放、字幕导出、CPU 引擎下载与加载。
+- 两个平台都检查了 5 种配色及跟随系统在中英文下的切换，验证选中行、复听筛选、编辑选区、字幕内容和用户命名保持不变，重启后主题与语言恢复。
+- 从公开下载地址取回三个压缩包，通过 SHA-256 校验。忽略平台换行符后，两个完整包和更新包中的 50 个应用文件一致。使用 Ubuntu v1.2.0 原包实测升级与回退，保留测试音色、朗读稿、模型选择、缓存和引擎路径。Windows 两版的运行库和媒体工具文件逐一校验一致。
+- 尚未在 Windows 10 实机、RTX 3090 或 1.7B 模型上完整验证配音。自动化测试不评估音色相似度。
 
 ## 仅供开发者从 Ubuntu 源码运行
 
