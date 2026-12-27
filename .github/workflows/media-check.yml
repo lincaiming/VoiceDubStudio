@@ -1,0 +1,68 @@
+name: Windows media compatibility
+on:
+  push:
+    paths: ['.github/workflows/media-check.yml']
+    branches: [main]
+permissions:
+  contents: read
+jobs:
+  media:
+    runs-on: windows-2022
+    timeout-minutes: 8
+    steps:
+      - name: Compare timestamps and MP4 muxing in two Windows FFmpeg builds
+        shell: python
+        run: |
+          import os, subprocess as sp, tempfile, time, urllib.request, zipfile, hashlib, pathlib, traceback
+          from pathlib import Path
+          def test(url,sha):
+              print(url,flush=True)
+              pkg=Path('bin.zip')
+              urllib.request.urlretrieve(url,pkg)
+              assert hashlib.sha256(pkg.read_bytes()).hexdigest()==sha
+              with zipfile.ZipFile(pkg) as z:
+                  member=next(p for p in z.namelist() if p.endswith('/ffmpeg.exe'))
+                  ff=Path(z.extract(member,"配音 测试")).resolve()
+              os.environ["PATH"]=os.environ["SystemRoot"]+"\\System32;"+os.environ["SystemRoot"]
+              with tempfile.TemporaryDirectory(prefix="测试 目录") as t:
+                  base=Path(t)
+                  src=base/"本地测试 [左] 甲.mp4"
+                  dir=base/"输出"/".vds-work"
+                  dir.mkdir(parents=True)
+                  mix=dir/"narration.wav"
+                  dst=dir/"video.mp4"
+                  cmd=[str(ff),"-hide_banner","-nostdin","-y","-v","verbose"]
+                  def run(name,args,*,usecwd=True,redirect=False):
+                      start=time.monotonic()
+                      kwargs={"cwd":dir if usecwd else None,"stdin":sp.DEVNULL,"creationflags":sp.CREATE_NO_WINDOW}
+                      try:
+                          with (dir/"err.txt").open("wb") as err:
+                              r=sp.run(cmd+list(map(str,args)),stdout=sp.DEVNULL if redirect else sp.PIPE,stderr=err if redirect else sp.PIPE,timeout=6,**kwargs)
+                          print(name,r.returncode,round(time.monotonic()-start,2),flush=True)
+                          if r.returncode:print(((dir/"err.txt").read_bytes() if redirect else r.stderr).decode("utf-8","replace")[-1200:],flush=True)
+                      except sp.TimeoutExpired as e:
+                          print("TIMEOUT",name, dst.stat().st_size if dst.exists() else "no output",flush=True)
+                          print(((dir/"err.txt").read_bytes() if redirect else (e.stderr or b"")).decode("utf-8","replace")[-1150:],flush=True)
+                  run("prepare",["-f","lavfi","-i","color=c=0x184040:s=360x640:r=25:d=2.8","-f","lavfi","-i","sine=duration=2.8","-c:v","libx264","-pix_fmt","yuv420p","-c:a","aac",src],usecwd=False)
+                  run("prepare wav",["-f","lavfi","-i","sine=duration=2.8","-ar","48000",mix],usecwd=False)
+                  inp=["-i",src,"-i",mix]
+                  maps=["-map","0:V:0","-map","1:a:0"]
+                  codec=["-c:v","copy","-c:a","aac","-b:a","192k","-ar","48000"]
+                  meta=["-metadata:s:a:0","language=zho","-map_metadata","-1","-map_chapters","-1"]
+                  fast=["-movflags","+faststart"]
+                  prog=["-progress","encode.progress","-nostats"]
+                  run("first attempt",prog+inp+maps+codec+meta+fast+[dst],redirect=True)
+                  run("video only",["-i",src,"-an","-c:v","copy",dst])
+                  run("audio only",["-i",mix,"-c:a","aac",dst])
+                  run("basic",inp+maps+codec+[dst])
+                  run("faststart",inp+maps+codec+meta+fast+[dst])
+                  run("progress",prog+inp+maps+codec+meta+fast+[dst])
+                  run("file IO",prog+inp+maps+codec+meta+fast+[dst],redirect=True)
+                  run("file IO no progress",inp+maps+codec+meta+fast+[dst],redirect=True)
+                  run("inherit cwd",inp+maps+codec+meta+fast+[dst],usecwd=False,redirect=True)
+                  cmd[-1]="error"
+                  run("silent",prog+inp+maps+codec+meta+fast+[dst],redirect=True)
+          for u,d in [('https://www.gyan.dev/ffmpeg/builds/packages/ffmpeg-9.1-essentials_build.zip','b9bbbb3acece000cbeec994f856649354e52c773807841e78908374b24d658fd'),('https://github.com/GyanD/codexffmpeg/releases/download/7.1.1/ffmpeg-7.1.1-essentials_build.zip','04861d3339c5ebe38b56c19a15cf2c0cc97f5de4fa8910e4d47e5e6404e4a2d4')]:
+              try:test(u,d)
+              except Exception:
+                  traceback.print_exc()
