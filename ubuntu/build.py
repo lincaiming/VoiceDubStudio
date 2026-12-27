@@ -47,7 +47,9 @@ def tar_destination(kind, rel, dest):
             return dest / "runtime" / rel
         if rel.startswith("lib/python3.12/"):
             part = rel.removeprefix("lib/python3.12/")
-            if not part.startswith(("site-packages/", "idlelib/", "tkinter/", "ensurepip/", "test/")):
+            if "__pycache__" not in PurePosixPath(part).parts and not part.startswith(
+                ("site-packages/", "idlelib/", "tkinter/", "ensurepip/", "test/")
+            ):
                 return dest / "runtime" / rel
     if kind == "sox":
         if rel.startswith("sox/") and rel.endswith(".py"):

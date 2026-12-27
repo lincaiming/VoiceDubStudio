@@ -84,8 +84,15 @@ jobs:
         run: |
           . /etc/os-release
           test "$VERSION_ID" = 22.04
-          sudo apt-get update -qq
-          sudo apt-get install -y --no-install-recommends libxcb-cursor0 libxcb-icccm4 libxcb-image0 libxcb-keysyms1 libxcb-render-util0 libxcb-util1 libxcb-xinerama0 libxcb-xinput0 libxcb-xkb1 libxkbcommon-x11-0 fonts-noto-cjk libgl1 libegl1 libpulse0 libfontconfig1 libdbus-1-3 libxcb-randr0 libxcb-shape0 libxcb-xfixes0 libxcb-sync1 libx11-xcb1 libwayland-egl1 libwayland-cursor0 libxrandr2 libseccomp2 libatomic1 libdrm2 libxrender1 libglib2.0-bin xvfb xauth espeak-ng
+          # Use just the signed Ubuntu archives for this temporary build host.
+          # Do not update existing compiler stacks for a desktop packaging job.
+          src="$RUNNER_TEMP/jammy.list"
+          for suite in jammy jammy-updates jammy-security; do
+            echo "deb [arch=amd64 signed-by=/usr/share/keyrings/ubuntu-archive-keyring.gpg] https://archive.ubuntu.com/ubuntu $suite main universe"
+          done > "$src"
+          opts=(-o "Dir::Etc::sourcelist=$src" -o Dir::Etc::sourceparts=- -o Acquire::Languages=none -o Acquire::Retries=2)
+          sudo apt-get "${opts[@]}" update -qq
+          sudo apt-get "${opts[@]}" install -y --no-upgrade --no-install-recommends libxcb-cursor0 libxcb-icccm4 libxcb-image0 libxcb-keysyms1 libxcb-render-util0 libxcb-util1 libxcb-xinerama0 libxcb-xinput0 libxcb-xkb1 libxkbcommon-x11-0 fonts-noto-cjk libgl1 libegl1 libpulse0 libfontconfig1 libdbus-1-3 libxcb-randr0 libxcb-shape0 libxcb-xfixes0 libxcb-sync1 libx11-xcb1 libwayland-egl1 libwayland-cursor0 libxrandr2 libseccomp2 libatomic1 libdrm2 libxrender1 libglib2.0-bin xvfb xauth espeak-ng
       - name: Build x86-64 application without installing desktop packages into its Python
         run: python ubuntu/build.py
       - name: Launch extracted read-only desktop on X11 as an ordinary user
