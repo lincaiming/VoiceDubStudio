@@ -240,7 +240,7 @@ class StudioTests(unittest.TestCase):
             w.work(self.job, abort, self.tone)
 
     def test_longer_export(self):
-        # Exercise the full loudness filter as well as the sub-three-second path.
+        # Cover a second silence after the last cue and a full loudness analysis window.
         video = c.HOME / "四秒 片段.mp4"
         c.run(
             [
@@ -276,6 +276,34 @@ class StudioTests(unittest.TestCase):
                 [sys.executable, "-c", "import time;time.sleep(30)"], Path(tmp), 4000, lambda n: None, cancel
             )
         self.assertLess(time.monotonic() - start, 10)
+
+    def test_windows_mono_aac_with_pauses(self):
+        with patch.object(r, "WINDOWS", True):
+            out = self.render("keep")
+        buf = c.run(
+            [
+                "ffmpeg",
+                "-v",
+                "error",
+                "-i",
+                out,
+                "-map",
+                "0:a:0",
+                "-ar",
+                "16000",
+                "-ac",
+                "1",
+                "-f",
+                "s16le",
+                "-",
+            ],
+            timeout=20,
+        )
+        samples = np.frombuffer(buf, dtype="<i2")
+        self.assertLess(abs(len(samples) / 16000 - 2.8), 0.05)
+        for cue in self.rows:
+            self.assertGreater(np.std(samples[cue.start * 16 : cue.end * 16]), 100)
+        self.assertLess(np.std(samples[:1800]), 20)
 
     def test_gui_roundtrip(self):
         from dialogs import Settings, VoiceDialog

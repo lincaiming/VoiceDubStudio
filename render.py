@@ -10,7 +10,7 @@ from pathlib import Path
 
 import numpy as np
 
-from core import FONT, NO_CONSOLE, executable, probe, run, srt
+from core import FONT, NO_CONSOLE, WINDOWS, executable, probe, run, srt
 
 RATE = 48000
 
@@ -357,13 +357,16 @@ def video_export(src, dst, rows, mixpath, mode, info, start, ms, preview, progre
         ]
     if preview:
         cmd += ["-t", f"{ms / 1000:.3f}"]
-    if ms >= 3000:
-        cmd += ["-af", "loudnorm=I=-16:TP=-1.8:LRA=8"]
+    # The Windows FFmpeg 9.1 two-loop AAC coder can stall on mono audio
+    # interleaved with silence at 192 kb/s. Use the fast encoder on Windows.
+    cmd += ["-c:a", "aac"]
+    if WINDOWS:
+        cmd += ["-aac_coder", "fast"]
     cmd += [
-        "-c:a",
-        "aac",
+        "-af",
+        "loudnorm=I=-16:TP=-1.8:LRA=8",
         "-b:a",
-        "192k",
+        "128k" if WINDOWS else "192k",
         "-ar",
         "48000",
         "-metadata:s:a:0",
