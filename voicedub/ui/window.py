@@ -15,7 +15,7 @@ from ..paths import BUNDLED, ROOT, SETTINGS, WINDOWS, load_settings, write_json
 from ..project import Project, open_files
 from ..resources import download_prompt, plan
 from ..subtitles import narration
-from .dialogs import Settings, VoiceDialog, msg
+from .dialogs import Settings, VoiceDialog, choose_episode, msg
 from .layout import MODES, build_layout
 from .player import Listen
 from .runner import TaskRunner
@@ -194,9 +194,11 @@ class Window(QMainWindow, Listen):
         if reference:
             d.use_file(reference)
         ok = d.exec() == QDialog.DialogCode.Accepted
-        self.fill_voices(d.current if ok else self.opt["voice"])
-        self.save()
-        self.reset_states()
+        old = self.opt["voice"]
+        self.fill_voices(d.current if ok else old)
+        if old != self.opt["voice"]:
+            self.save()
+            self.reset_states()
         return ok
 
     def sample(self):
@@ -212,18 +214,17 @@ class Window(QMainWindow, Listen):
     def preferences(self):
         self.player.stop()
         self.player.setSource(QUrl())
-        if self.last == "preview":
-            self.display("original")
         d = Settings(self, self.opt)
-        if d.exec() == QDialog.DialogCode.Accepted:
+        accepted = d.exec() == QDialog.DialogCode.Accepted
+        changed = accepted and any(d.opt[k] != self.opt[k] for k in ("models", "device", "engines"))
+        if accepted:
             self.opt = d.opt
             self.save()
             self.refresh_model()
+        if changed or d.cleared:
             self.reset_states()
-            if d.download:
-                self.prepare("download")
-        else:
-            self.reset_states()
+        if accepted and d.download:
+            self.prepare("download")
 
     def pick_folder(self):
         d = QFileDialog.getExistingDirectory(self, tr("选择成片目录"), self.opt["folder"])
@@ -277,7 +278,9 @@ class Window(QMainWindow, Listen):
         if self.busy:
             return
         try:
-            project, reference = open_files(paths, self.project, restoring)
+            project, reference = open_files(
+                paths, self.project, restoring, lambda v, s: choose_episode(self, v, s)
+            )
             if project is not self.project:
                 self.project = project
                 self.player.stop()
@@ -359,6 +362,7 @@ class Window(QMainWindow, Listen):
     def update_controls(self):
         for w in self.locked:
             w.setEnabled(not self.busy)
+        self.timeline.begin.setEnabled(not self.busy)
         self.preview.setEnabled(not self.busy and bool(self.project.rows and self.project.video))
         self.full.setEnabled(self.preview.isEnabled())
         self.timeline.controls(self.busy)
@@ -375,7 +379,13 @@ class Window(QMainWindow, Listen):
     def idle_text(self):
         if self.busy:
             return
-        if not self.project.video or not self.project.rows:
+        p = self.project
+        self.timeline.begin.setText(tr("导入字幕" if p.video else "选择视频和字幕"))
+        if not p.video and p.rows:
+            self.status(tr("字幕已就绪，请选择本集视频"), 0)
+        elif p.video and not p.rows:
+            self.status(tr("视频已就绪，请导入字幕"), 0)
+        elif not p.video:
             self.status(tr("导入视频和字幕开始配音"), 0)
         elif not self.profile:
             self.status(tr("请先在音色库保存一段参考录音"), 0)
@@ -416,13 +426,15 @@ class Window(QMainWindow, Listen):
     def prepare(self, action, job=None):
         try:
             stages = plan(self.opt, action)
-            prompt = download_prompt(self.opt, stages)
+            prompt, enough = download_prompt(self.opt, stages)
         except (OSError, ValueError) as exc:
             return msg(self, exc)
         if not stages:
             return self.status(tr("资源已就绪"), 100)
-        if prompt and not msg(self, prompt, tr("准备资源"), True):
-            return
+        if prompt:
+            confirmed = msg(self, prompt, tr("准备资源"), enough, directories=True)
+            if not enough or not confirmed:
+                return
         self.runner.start(stages, self.opt, job)
         self.update_controls()
 

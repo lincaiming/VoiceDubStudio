@@ -307,6 +307,103 @@ class StudioTests(unittest.TestCase):
             self.assertGreater(np.std(samples[cue.start * 16 : cue.end * 16]), 100)
         self.assertLess(np.std(samples[:1800]), 20)
 
+    def test_episode_choices(self):
+        from voicedub.project import Project, open_files
+
+        first, _ = open_files([self.video, self.sub], Project())
+        sub = c.HOME / "第二集_旁白.srt"
+        sub.write_bytes(self.sub.read_bytes())
+        video = c.HOME / "第二集.mp4"
+        video.write_bytes(self.video.read_bytes())
+        video.with_suffix(".srt").write_bytes(self.sub.read_bytes())
+        pending, _ = open_files([sub], first)
+        self.assertIsNone(pending.video)
+        with self.assertRaises(ValueError):
+            pending.job("full", self.opt, 0)
+        self.assertEqual(open_files([video], pending)[0].subtitle, sub)
+        self.assertEqual(open_files([video, sub], first)[0].subtitle, sub)
+        self.assertIs(open_files([sub], first, choose_pair=lambda *_: "cancel")[0], first)
+        replaced, _ = open_files([sub], first, choose_pair=lambda *_: "replace")
+        self.assertEqual((replaced.video, replaced.subtitle), (self.video, sub))
+
+    def test_partial_validation(self):
+        from voicedub.project import Project
+
+        self.rows[1].end = 24000
+        self.rows[1].start = 20000
+        self.rows[1].spoken = ""
+        project = Project(self.video, self.sub, dict(ms=6000), self.rows)
+        for action in ("line", "redo", "preview"):
+            job = project.job(action, self.opt, 0)
+            reply = w.work(job, lambda: None, self.tone)
+            self.assertTrue(Path(reply["path"]).exists())
+        for action in ("full", "line"):
+            with self.assertRaises(ValueError):
+                project.job(action, self.opt, 1)
+        self.rows[1].spoken = "第二句"
+        project.job("line", self.opt, 0)
+        with self.assertRaises(ValueError):
+            project.job("full", self.opt, 0)
+
+    def test_preflight_combines_same_disk(self):
+        from voicedub.resources import download_prompt
+
+        opt = self.opt | dict(engines=str(c.HOME / "engine"), models=str(c.HOME / "model"), size="0.6B")
+        with patch("shutil.disk_usage") as usage:
+            usage.return_value.free = 4_000_000_000
+            for stage in ("setup", "download"):
+                self.assertTrue(download_prompt(opt, (stage,))[1])
+            self.assertFalse(download_prompt(opt, ("setup", "download"))[1])
+            usage.return_value.free = 20_000_000_000
+            message, ok = download_prompt(opt, ("setup", "download"))
+            self.assertTrue(ok)
+            self.assertIn(opt["models"], message)
+            self.assertIn(opt["engines"], message)
+
+    def test_guide_footer_and_cancel(self):
+        from studio import Window, app_create
+        from voicedub.ui.dialogs import Settings, VoiceDialog
+
+        app = app_create()
+        c.write_json(c.SETTINGS, self.opt)
+        win = Window()
+        self.addCleanup(lambda app=app: win.close())
+        win.show()
+        app.processEvents()
+        self.assertTrue(win.timeline.guide.isVisible())
+        win.import_paths([self.video, self.sub])
+        self.assertFalse(win.timeline.guide.isVisible())
+        for size in ((1093, 614), (912, 512)):
+            win.resize(*size)
+            app.processEvents()
+            for b in (win.full, win.preview):
+                self.assertTrue(b.visibleRegion().contains(b.rect().center()))
+        win.timeline.cue_status(0, "fast", 1.34)
+        win.completed(dict(action="full", path=str(self.video), start=0, warnings=1, count=2))
+        for cls, fn in ((Settings, win.preferences), (VoiceDialog, win.voices_dialog)):
+            with patch.object(cls, "exec", return_value=0):
+                fn()
+            self.assertEqual(win.last, "full")
+            self.assertTrue(win.result.isEnabled())
+            self.assertEqual(win.timeline.states[0], ("fast", 1.34))
+
+    def test_trim_confirmation(self):
+        from studio import app_create
+        from voicedub.ui import dialogs
+
+        app = app_create()
+        dialog = dialogs.VoiceDialog(None, "")
+        dialog.new()
+        dialog.use_file(c.HOME / "sample.wav")
+        dialog.text.setPlainText("完整原文")
+        dialog.length.setValue(3)
+        with patch.object(dialogs, "msg", return_value=False), patch.object(dialogs, "save_voice") as save:
+            dialog.commit()
+            save.assert_not_called()
+            self.assertEqual(dialog.text.toPlainText(), "完整原文")
+        dialog.close()
+        app.processEvents()
+
     def test_gui_roundtrip(self):
         from studio import Window, app_create
         from voicedub.ui.dialogs import Settings, VoiceDialog

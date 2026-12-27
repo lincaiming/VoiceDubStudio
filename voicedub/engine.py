@@ -159,23 +159,28 @@ def check_imports(device):
         raise RuntimeError(tr("计算设备检查失败。请检查显卡驱动或在设置中改用 CPU。\n") + str(exc)) from exc
 
 
+def disk_plan(device, directory=None):
+    root = engine_dir(device, directory)
+    cache = root.parent / "downloads" if root.parent != HOME / "engines" else HOME / "downloads"
+    items = list(specs(device))
+    paths = [cache / url.rsplit("/", 1)[-1].replace("%2B", "+") for _, _, url in items]
+    extra = sum(size for (size, _, _), p in zip(items, paths) if not p.is_file() or p.stat().st_size != size)
+    unpacked = (8 if WINDOWS else 10) if device == "cuda" else 2.3
+    return cache, items, paths, extra, int(unpacked * 1e9) + extra
+
+
 def prepare(device, notify):
     root = engine_dir(device)
     if installed(device):
         return root
-    cache = root.parent / "downloads" if root.parent != HOME / "engines" else HOME / "downloads"
+    cache, items, paths, _, required = disk_plan(device)
     cache.mkdir(parents=True, exist_ok=True)
-    items = list(specs(device))
-    paths = [cache / url.rsplit("/", 1)[-1].replace("%2B", "+") for _, _, url in items]
     if root.exists():
         # Only remove an unfinished versioned application-owned installation.
         if not (root / ".vds-install").is_file():
             raise ValueError(tr("引擎目录异常，请移走后重试。\n{root}", root=root))
         shutil.rmtree(root)
     total = sum(size for size, _, _ in items)
-    extra = sum(size for (size, _, _), p in zip(items, paths) if not p.is_file())
-    unpacked = 8_000_000_000 if WINDOWS else 10_000_000_000
-    required = (unpacked if device == "cuda" else 2_300_000_000) + extra
     if shutil.disk_usage(cache).free < required:
         raise ValueError(
             tr(

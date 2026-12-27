@@ -1,8 +1,10 @@
 """Plan only missing resources. No network, GUI or inference at import time."""
 
+import shutil
+
 from . import engine
 from .i18n import tr
-from .models import MODEL_GB, model_path, ready
+from .models import model_path, model_space, ready
 from .paths import BUNDLED
 
 
@@ -21,19 +23,38 @@ def plan(options, action):
 
 
 def download_prompt(options, stages):
-    parts = []
+    parts, disks, free = [], {}, {}
+    total = 0
+
+    def reserve(folder, required):
+        parent = next(p for p in (folder, *folder.parents) if p.exists())
+        disk = parent.stat().st_dev
+        disks[disk] = disks.get(disk, 0) + required
+        free[disk] = shutil.disk_usage(parent).free
+        return tr("磁盘 {n} · ", n=list(disks).index(disk) + 1)
+
     if "setup" in stages:
         device = options["device"]
-        parts.append(
-            tr(
-                "{device} 配音引擎，约 {mb} MB",
-                device="NVIDIA" if device == "cuda" else "CPU",
-                mb=engine.download_mb(device),
-            )
-        )
+        folder = engine.engine_dir(device, options["engines"]).parent
+        cache, _, _, amount, required = engine.disk_plan(device, folder)
+        drive = reserve(cache, required)
+        total += amount
+        parts.append(tr("{device} 引擎 · {gb:.2f} GB", device="NVIDIA" if device == "cuda" else "CPU",
+                        gb=amount / 1e9) + "\n" + drive + str(folder))
     if "download" in stages:
         size = options["size"]
-        parts.append(tr("{size} 模型，约 {gb} GB", size=size, gb=MODEL_GB[size]))
+        folder = model_path(options["models"], size)
+        required = model_space(folder, size)
+        drive = reserve(folder, required)
+        amount = required / 1.1
+        total += amount
+        parts.append(tr("{size} 模型 · {gb:.2f} GB", size=size, gb=amount / 1e9) + "\n" + drive + str(folder.parent))
     if not parts:
-        return ""
-    return "\n".join(parts) + "\n\n" + tr("下载进程不会读取录音、台词或视频。继续下载？")
+        return "", True
+    ok = all(free[k] >= need for k, need in disks.items())
+    for n, (k, need) in enumerate(disks.items(), 1):
+        parts.append(tr("磁盘 {n} · 建议预留 {need:.2f} GB · 可用 {free:.2f} GB",
+                        n=n, need=need / 1e9, free=free[k] / 1e9))
+    parts.insert(0, tr("预计下载 {gb:.2f} GB，已就绪的资源会自动复用。", gb=total / 1e9))
+    parts.append(tr("下载进程不会读取录音、台词或视频。继续下载？" if ok else "空间不足，请更换目录或清理磁盘。"))
+    return "\n\n".join(parts), ok

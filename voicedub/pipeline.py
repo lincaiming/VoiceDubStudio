@@ -40,6 +40,14 @@ def select_span(action, rows, duration, index=-1):
     return Span(range(count), start, end)
 
 
+def checked_span(action, rows, duration, index=-1):
+    if not rows:
+        raise ValueError(tr("未读到有效字幕。"))
+    span = select_span(action, rows, duration, index)
+    validate_for_speech(rows, duration, span.indices)
+    return span
+
+
 def make_narrator(options, voice, notify):
     # The narrow interface is generate(list[Cue]) -> list[(samples, rate)].
     from .qwen import Narrator
@@ -160,8 +168,7 @@ def work(job, abort, synth=None, emit=lambda *args, **kw: None):
     source = Path(job["video"]).resolve()
     info = media.probe(source)
     rows = [Cue(**d) for d in job["rows"]]
-    validate_for_speech(rows, info["ms"])
-    span = select_span(action, rows, info["ms"], job.get("index", -1))
+    span = checked_span(action, rows, info["ms"], job.get("index", -1))
     voice = next((v for v in voices() if v["id"] == opt["voice"]), None)
     if not voice:
         raise ValueError(tr("没有找到音色，请重新添加。"))

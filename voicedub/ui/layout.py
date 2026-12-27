@@ -21,18 +21,18 @@ MODES = {
 def build_layout(window):
     root = QWidget()
     root.setObjectName("root")
-    rect = window.screen().availableGeometry()
-    if rect.width() < 1060 or rect.height() < 728:
-        scroll = QScrollArea(window)
-        scroll.setWidgetResizable(True)
-        scroll.setFrameShape(QScrollArea.Shape.NoFrame)
-        window.setMinimumSize(min(rect.width() - 24, 760), min(rect.height() - 54, 460))
-        root.setMinimumSize(1020, 680)
-        scroll.setWidget(root)
-        window.setCentralWidget(scroll)
-    else:
-        window.setCentralWidget(root)
-    layout = box(root, True, spacing=0)
+    window.setCentralWidget(root)
+    window.setMinimumSize(760, 460)
+    outer = box(root, True, spacing=0)
+    scroll = QScrollArea()
+    scroll.setWidgetResizable(True)
+    scroll.setFrameShape(QScrollArea.Shape.NoFrame)
+    content = QWidget()
+    content.setObjectName("root")
+    content.setMinimumSize(960, 555)
+    scroll.setWidget(content)
+    outer.addWidget(scroll, 1)
+    layout = box(content, True, spacing=0)
     header = card("header")
     bar = box(header, margin=(23, 12, 23, 12), spacing=12)
     logo = card("brand")
@@ -131,6 +131,7 @@ def build_layout(window):
     sidebar.addWidget(opts)
     window.timeline = Timeline()
     middle.addWidget(window.timeline, 59)
+    window.timeline.begin.clicked.connect(lambda: window.choose_sub() if window.project.video else window.choose_both())
     window.timeline.seek.connect(window.seek_to)
     window.timeline.edited.connect(window.edit)
     window.timeline.action.connect(window.start)
@@ -165,7 +166,7 @@ def build_layout(window):
     window.full.setStyleSheet("font-size: 15px;")
     window.preview.setMinimumWidth(112)
     window.abortBtn.hide()
-    layout.addWidget(footer)
+    outer.addWidget(footer)
     window.locked = [
         window.language,
         window.lib,

@@ -12,6 +12,7 @@ from PyQt6.QtWidgets import (
     QPlainTextEdit,
     QTableWidget,
     QTableWidgetItem,
+    QWidget,
 )
 
 from ..i18n import STATUS, tr
@@ -75,8 +76,38 @@ class Timeline(QFrame):
         self.empty = label("", "muted")
         self.empty.setAlignment(Qt.AlignmentFlag.AlignCenter)
         rh.addWidget(self.empty, 1)
-        rh.addWidget(line())
-        editor = box(vertical=True, margin=(16, 10, 16, 14), spacing=7)
+        self.guide = QWidget()
+        welcome = box(self.guide, True, 26, 16)
+        welcome.addStretch()
+        welcome.addLayout(row(1, mark("wave", 36), 1))
+        welcome.addLayout(row(1, label("给视频配上你的声音", "title"), 1))
+        steps = box(vertical=True, spacing=17)
+        for number, title, detail in (
+            ("01", "导入素材", "拖入视频和 SRT / VTT，同名字幕自动匹配"),
+            ("02", "选择音色", "添加录音和对应原文，以后每集都能复用"),
+            ("03", "试听并合成", "先试听片头，确认后导出完整视频"),
+        ):
+            description = box(vertical=True, spacing=2)
+            description.addWidget(label(title, "section"))
+            description.addWidget(label(detail, "muted"))
+            badge = label(number, "tag")
+            badge.setFixedSize(40, 36)
+            badge.setAlignment(Qt.AlignmentFlag.AlignCenter)
+            step = row(badge, spacing=14)
+            step.addLayout(description, 1)
+            steps.addLayout(step)
+        centered = row(1)
+        centered.addLayout(steps)
+        centered.addStretch(1)
+        welcome.addLayout(centered)
+        self.begin = button("选择视频和字幕", "movie", "main")
+        welcome.addLayout(row(1, self.begin, 1))
+        welcome.addStretch()
+        rh.addWidget(self.guide, 1)
+        self.editor = QWidget()
+        rh.addWidget(self.editor)
+        editor = box(self.editor, True, margin=(16, 0, 16, 14), spacing=7)
+        editor.addWidget(line())
         self.curr = label("", "section")
         self.reset = connect_btn(button("还原", "undo", "flat"), self.revert)
         self.redo = connect_btn(button("重配本句", "wave"), lambda: self.action.emit("redo"))
@@ -90,7 +121,6 @@ class Timeline(QFrame):
         self.wordinfo.setWordWrap(True)
         editor.addWidget(self.words)
         editor.addWidget(self.wordinfo)
-        rh.addLayout(editor)
 
     def refresh(self):
         self.filter.setText(tr("只看需复听"))
@@ -122,7 +152,10 @@ class Timeline(QFrame):
         self.table.setRowCount(len(self.rows))
         self.table.setColumnWidth(1, 118 if any(c.end >= 3600000 for c in self.rows) else 108)
         self.table.setVisible(bool(self.rows))
-        self.empty.setVisible(not self.rows)
+        self.empty.hide()
+        self.guide.setVisible(not self.rows)
+        self.editor.setVisible(bool(self.rows))
+        self.filter.setVisible(bool(self.rows))
         for i, c in enumerate(self.rows):
             for j, t in enumerate(
                 [f"{i + 1:02d}", clock(c.start) + "\n" + clock(c.end), c.text.replace("\n", " "), ""]
@@ -175,7 +208,7 @@ class Timeline(QFrame):
             self.selected(-1)
         self.empty.setText(tr("没有需要复听的句子。" if on else "导入 SRT 或 VTT 后，可逐句试听和修改读音。"))
         self.table.setVisible(first >= 0)
-        self.empty.setVisible(first < 0)
+        self.empty.setVisible(bool(self.rows) and first < 0)
 
     def selected(self, i, *args):
         self.current = i

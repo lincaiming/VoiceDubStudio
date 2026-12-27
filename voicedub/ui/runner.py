@@ -31,6 +31,8 @@ class TaskRunner(QObject):
             raise RuntimeError(tr("任务状态异常。"))
         self.options = options.copy()
         self.stages = iter(stages)
+        self.stage_count = len(stages)
+        self.step = 0
         self.job = job
         self.stopping = False
         self._launch(next(self.stages))
@@ -41,6 +43,7 @@ class TaskRunner(QObject):
         self.reply = None
         self.error = ""
         self.action = action
+        self.step += 1
         self.jobfile = None
         params = self.options
         args = ["-X", "utf8", "-B", "-u", str(ROOT / "worker.py")]
@@ -88,7 +91,8 @@ class TaskRunner(QObject):
                 ev = json.loads(line)
                 op = ev["event"]
                 if op == "status" and not self.stopping:
-                    self.progress.emit(ev["text"], ev["pct"])
+                    prefix = f"{self.step}/{self.stage_count}  ·  " if self.stage_count > 1 else ""
+                    self.progress.emit(prefix + ev["text"], ev["pct"])
                 elif op == "cue":
                     self.cue.emit(ev["index"], ev["state"], ev.get("speed"))
                 elif op == "error":

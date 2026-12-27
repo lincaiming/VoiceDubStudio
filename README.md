@@ -1,15 +1,25 @@
 # VoiceDubStudio
 
-**[v1.3.0 双平台免安装版](https://github.com/lincaiming/VoiceDubStudio/releases/tag/v1.3.0)**　[全部版本](https://github.com/lincaiming/VoiceDubStudio/releases)
+**[v1.4.0 双平台免安装版](https://github.com/lincaiming/VoiceDubStudio/releases/tag/v1.4.0)**　[全部版本](https://github.com/lincaiming/VoiceDubStudio/releases)
 
 | 电脑系统 | 直接下载 | 解压后双击 |
 | --- | --- | --- |
-| Windows 10 1809 及以上或 Windows 11，x64 | [VoiceDubStudio-1.3.0-Win64.zip](https://github.com/lincaiming/VoiceDubStudio/releases/download/v1.3.0/VoiceDubStudio-1.3.0-Win64.zip) · 136 MiB · [校验](https://github.com/lincaiming/VoiceDubStudio/releases/download/v1.3.0/VoiceDubStudio-1.3.0-Win64.zip.sha256) | `VoiceDubStudio.exe` |
-| Ubuntu 22.04 桌面版，x86_64 | [VoiceDubStudio-1.3.0-Ubuntu22.04-x86_64.tar.gz](https://github.com/lincaiming/VoiceDubStudio/releases/download/v1.3.0/VoiceDubStudio-1.3.0-Ubuntu22.04-x86_64.tar.gz) · 156 MiB · [校验](https://github.com/lincaiming/VoiceDubStudio/releases/download/v1.3.0/VoiceDubStudio-1.3.0-Ubuntu22.04-x86_64.tar.gz.sha256) | `VoiceDubStudio` |
+| Windows 10 1809 及以上或 Windows 11，x64 | [VoiceDubStudio-1.4.0-Win64.zip](https://github.com/lincaiming/VoiceDubStudio/releases/download/v1.4.0/VoiceDubStudio-1.4.0-Win64.zip) · 136 MiB · [校验](https://github.com/lincaiming/VoiceDubStudio/releases/download/v1.4.0/VoiceDubStudio-1.4.0-Win64.zip.sha256) | `VoiceDubStudio.exe` |
+| Ubuntu 22.04 桌面版，x86_64 | [VoiceDubStudio-1.4.0-Ubuntu22.04-x86_64.tar.gz](https://github.com/lincaiming/VoiceDubStudio/releases/download/v1.4.0/VoiceDubStudio-1.4.0-Ubuntu22.04-x86_64.tar.gz) · 156 MiB · [校验](https://github.com/lincaiming/VoiceDubStudio/releases/download/v1.4.0/VoiceDubStudio-1.4.0-Ubuntu22.04-x86_64.tar.gz.sha256) | `VoiceDubStudio` |
 
 两个版本都能以普通用户身份启动。压缩包包含独立的 Python 3.12、PyQt6、FFmpeg 和 FFprobe。无需安装应用、配置环境、输入命令或使用管理员权限。
 
 **一段录音保存一次，一集视频导入一次。** 选择本地音色，把视频与带时间轴的字幕拖入窗口，点击「一键合成」即可导出普通话配音视频。支持 0.6B 与 1.7B 切换、按句对时、试听片头、单句重配和续做。
+
+## 从第一集到下一集
+
+![三步上手](docs/first-run.png)
+
+1. 将本集视频和 SRT 或 VTT 同时拖入。视频旁有同名字幕时，只需拖入视频。
+2. 选择音色。第一次使用时，添加已获授权的单人录音和对应原文。截取后请试听，并核对原文只包含实际保留的内容。
+3. 点「试听片头」。资源缺失时，可在下载前查看所需空间和存储目录。若要更换目录，在设置保存后再次试听。确认后点击「一键合成」。
+
+继续下一集时，直接拖入一对新素材。若先单独导入异名字幕，请选「开始下一集」，再选视频。要给现有视频换字幕，选「替换本集字幕」。试听本句及片头只检查对应范围的朗读稿和片长，整片导出仍检查所有句子。
 
 ## 主题与语言
 
@@ -19,13 +29,13 @@
 
 **English** · Extract the full archive for your operating system and start VoiceDubStudio. Select English in the top bar. Add an authorized voice sample and its transcript under Voices. Import a video and timed SRT or VTT subtitles. Choose Preview intro, then Dub & export. Voice synthesis stays in Mandarin.
 
-## 已有 v1.2.0 免安装版
+## 已有 v1.3.0 免安装版
 
-两个平台可以共用约 123 KiB 的 [VoiceDubStudio-1.3.0-App.zip](https://github.com/lincaiming/VoiceDubStudio/releases/download/v1.3.0/VoiceDubStudio-1.3.0-App.zip) · [校验](https://github.com/lincaiming/VoiceDubStudio/releases/download/v1.3.0/VoiceDubStudio-1.3.0-App.zip.sha256)。这个小包只包含应用文件，首次使用请下载上表中的完整包。
+两个平台可以共用轻量更新包  [VoiceDubStudio-1.4.0-App.zip](https://github.com/lincaiming/VoiceDubStudio/releases/download/v1.4.0/VoiceDubStudio-1.4.0-App.zip) · [校验](https://github.com/lincaiming/VoiceDubStudio/releases/download/v1.4.0/VoiceDubStudio-1.4.0-App.zip.sha256)。这个小包只包含应用文件，首次使用请下载上表中的完整包。
 
 1. 退出程序，将启动程序旁的 `app` 文件夹改名为 `app.previous` 备份。已有同名备份时请另取名字。
 2. 把更新包里的 `app` 文件夹放回原位置。确认 `app/studio.py` 存在，避免多套一层目录。保留 `runtime`、`media` 和其他所有文件。
-3. 双击原启动程序，核对窗口顶部为 v1.3.0。要回退时，先退出，移走新版 `app`，将备份改回 `app`。升级不移动音色、引擎和模型。
+3. 双击原启动程序，核对窗口顶部为 v1.4.0。要回退时，先退出，移走新版 `app`，将备份改回 `app`。升级不移动音色、引擎和模型。
 
 设置里可以分别指定引擎根目录和模型目录。更改路径不会搬移文件。迁移资源时请先退出软件，复制完整目录后在设置中选中副本，确认“资源已就绪”再处理原目录。引擎只在相同操作系统和兼容的运行环境中复用。
 

@@ -19,6 +19,7 @@ APP_FILES = (
     "icon.svg",
     "bundle_common.py",
     "README.md",
+    "docs/first-run.png",
     "ARCHITECTURE.md",
     "voicedub/__init__.py",
     "voicedub/audio.py",

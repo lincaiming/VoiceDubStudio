@@ -166,7 +166,8 @@ with patch.object(resources,"BUNDLED",True), patch.object(window,"BUNDLED",True)
         w.prepare("full")
         launch.assert_not_called()
     w.opt["source"]="ms"
-    with patch.object(QProcess,"start") as run:
+    with patch("shutil.disk_usage") as disk, patch.object(QProcess,"start") as run:
+        disk.return_value.free = 50_000_000_000
         w.prepare("download")
         args=run.call_args.args[1]
         assert args[-2:]==["setup","cpu"] and w.runner.jobfile is None and not list((studio.HOME/"jobs").iterdir())

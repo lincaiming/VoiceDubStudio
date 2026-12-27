@@ -6,7 +6,8 @@ from pathlib import Path
 from .i18n import tr
 from .media import probe
 from .paths import AUDIO, CAPTIONS, HOME, VIDEO, digest, read_json, write_json
-from .subtitles import Cue, narration, parse, validate_for_speech
+from .subtitles import Cue, narration, parse
+from .pipeline import checked_span
 
 
 @dataclass
@@ -26,7 +27,7 @@ class Project:
     def job(self, action, options, index):
         if not self.video or not self.rows:
             raise ValueError(tr("请先导入视频和字幕。"))
-        validate_for_speech(self.rows, self.info["ms"])
+        checked_span(action, self.rows, self.info["ms"], index)
         return dict(
             action=action,
             video=str(self.video),
@@ -40,7 +41,7 @@ def editsfile(path):
     return HOME / "edits" / (digest(str(path.resolve()).encode() + b"\0" + path.read_bytes()) + ".json")
 
 
-def open_files(paths, previous, restoring=False):
+def open_files(paths, previous, restoring=False, choose_pair=None):
     """Resolve everything before replacing the current project. A lone WAV only opens the library."""
     if len(paths) == 1 and paths[0].is_dir():
         paths = [p for p in paths[0].iterdir() if p.is_file() and not p.name.startswith(".")]
@@ -56,7 +57,17 @@ def open_files(paths, previous, restoring=False):
         if ref:
             return previous, ref
         raise ValueError(tr("一次请选择一个视频和一份 SRT 或 VTT 字幕。"))
-    if video and not sub and video != previous.video and not restoring:
+    if not restoring and not video and previous.video and previous.subtitle and sub != previous.subtitle:
+        # Never silently carry a complete episode into an unrelated subtitle import.
+        if sub.with_suffix("") != previous.video.with_suffix(""):
+            choice = choose_pair(previous.video, sub) if choose_pair else "new"
+            if choice == "cancel":
+                return previous, None
+            if choice != "replace":
+                previous = Project()
+    if video and not sub and not previous.video and previous.subtitle:
+        sub = previous.subtitle
+    elif video and not sub and video != previous.video and not restoring:
         sub = next(
             (
                 video.with_suffix(ext)

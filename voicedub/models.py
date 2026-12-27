@@ -46,6 +46,16 @@ def ready(folder):
         return False
 
 
+def model_space(folder, size):
+    needed = MODEL_GB[size] * 1.1 * 10**9
+    already = sum(
+        p.stat().st_size
+        for p in (folder / "model.safetensors", folder / "speech_tokenizer" / "model.safetensors")
+        if p.is_file()
+    )
+    return max(0, needed - already)
+
+
 def ensure_model(root, size, source, notify):
     folder = model_path(root, size)
     if ready(folder):
@@ -57,13 +67,7 @@ def ensure_model(root, size, source, notify):
     folder.mkdir(parents=True, exist_ok=True)
     import shutil
 
-    needed = MODEL_GB[size] * 1.1 * 10**9
-    already = sum(
-        p.stat().st_size
-        for p in (folder / "model.safetensors", folder / "speech_tokenizer" / "model.safetensors")
-        if p.is_file()
-    )
-    if shutil.disk_usage(folder).free < max(0, needed - already):
+    if shutil.disk_usage(folder).free < model_space(folder, size):
         raise RuntimeError(tr("模型目录可用空间不足。请在设置中选择空闲空间更大的磁盘。"))
     repo = "Qwen/" + model_name(size)
     notify(tr("正在下载 {size} 语音模型，请保持网络连接", size=size))

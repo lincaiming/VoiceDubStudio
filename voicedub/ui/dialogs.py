@@ -23,11 +23,20 @@ from .player import Listen
 from .widgets import Choice, box, button, label, line, mark, row
 
 
-def msg(parent, text, title="操作提示", question=False):
+def msg(parent, text, title="操作提示", question=False, *, directories=False):
     m = QMessageBox(parent)
     m.setWindowTitle(tr(title))
     m.setTextFormat(Qt.TextFormat.PlainText)
     m.setText(str(text)[:1600])
+    if directories:
+        change = m.addButton(tr("更换目录"), QMessageBox.ButtonRole.ActionRole)
+        cancel = m.addButton(tr("取消"), QMessageBox.ButtonRole.RejectRole)
+        go = m.addButton(tr("开始下载"), QMessageBox.ButtonRole.AcceptRole) if question else None
+        m.setDefaultButton(cancel)
+        m.exec()
+        if m.clickedButton() == change:
+            parent.preferences()
+        return go is not None and m.clickedButton() == go
     if question:
         b = m.addButton(tr("确认"), QMessageBox.ButtonRole.AcceptRole)
         cancel = m.addButton(tr("取消"), QMessageBox.ButtonRole.RejectRole)
@@ -36,6 +45,20 @@ def msg(parent, text, title="操作提示", question=False):
         return m.clickedButton() == b
     m.addButton(tr("知道了"), QMessageBox.ButtonRole.AcceptRole)
     m.exec()
+
+
+def choose_episode(parent, video, subtitle):
+    m = QMessageBox(parent)
+    m.setWindowTitle(tr("确认字幕用途"))
+    m.setTextFormat(Qt.TextFormat.PlainText)
+    m.setText(tr("当前视频为 {video}。\n如何使用 {sub}？", video=video.name, sub=subtitle.name))
+    new = m.addButton(tr("开始下一集"), QMessageBox.ButtonRole.AcceptRole)
+    replace = m.addButton(tr("替换本集字幕"), QMessageBox.ButtonRole.ActionRole)
+    cancel = m.addButton(tr("取消"), QMessageBox.ButtonRole.RejectRole)
+    m.setDefaultButton(new)
+    m.setEscapeButton(cancel)
+    m.exec()
+    return {new: "new", replace: "replace"}.get(m.clickedButton(), "cancel")
 
 
 class VoiceDialog(QDialog, Listen):
@@ -95,6 +118,8 @@ class VoiceDialog(QDialog, Listen):
         self.hint = label("", "small")
         self.hint.setWordWrap(True)
         right.addWidget(self.hint)
+        self.start.valueChanged.connect(self.trim_hint)
+        self.length.valueChanged.connect(self.trim_hint)
         layout.addWidget(line())
         self.remove = button("删除音色", "remove", "remove")
         self.remove.clicked.connect(self.delete)
@@ -171,6 +196,7 @@ class VoiceDialog(QDialog, Listen):
             self.name.setText(path.stem)
         self.start.setValue(0)
         self.length.setValue(30)
+        self.text.clear()
         try:
             self.text.setPlainText(recognize(path))
         except Exception as e:
@@ -210,6 +236,14 @@ class VoiceDialog(QDialog, Listen):
         except Exception as e:
             msg(self, e)
 
+    def trim_hint(self):
+        if self.file and self.list.currentRow() < 0:
+            self.hint.setText(
+                tr("请试听截取片段，原文只需保留片段内说过的话。")
+                if self.start.value() or self.length.value() < 30
+                else tr("建议使用 6～15 秒清晰单人语音。仅使用本人或已获授权的录音。")
+            )
+
     def commit(self):
         i = self.list.currentRow()
         if i >= 0:
@@ -217,6 +251,12 @@ class VoiceDialog(QDialog, Listen):
         else:
             if not self.file:
                 return msg(self, tr("请先选择参考录音。"))
+            start, length = self.start.value(), self.length.value()
+            if (start or length < 30) and self.text.toPlainText().strip():
+                if not msg(self, tr("从 {start:.2f} 秒起，最多截取 {length:.2f} 秒。\n已试听并确认原文只对应这个片段吗？",
+                                    start=start, length=length), tr("确认片段原文"), True):
+                    self.text.setFocus()
+                    return
             try:
                 self.current = save_voice(
                     self.file,
@@ -241,6 +281,7 @@ class Settings(QDialog):
         self.resize(635, 470)
         self.opt = opt.copy()
         self.download = False
+        self.cleared = False
         layout = box(self, True, 22, 15)
         layout.addLayout(
             row(mark("gear", 23), label("配音设置", "title"), 1, label("Qwen3-TTS · Base", "tag"))
@@ -346,5 +387,6 @@ class Settings(QDialog):
             return
         try:
             clear_cache()
+            self.cleared = True
         except OSError as e:
             msg(self, e)

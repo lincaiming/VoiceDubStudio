@@ -151,7 +151,7 @@ def parse(path):
     return out
 
 
-def validate(rows, duration=None):
+def validate(rows, duration=None, indices=None):
     if not rows:
         raise ValueError(tr("未读到有效字幕。"))
     last = 0
@@ -160,9 +160,9 @@ def validate(rows, duration=None):
             raise ValueError(tr("第 {i} 句与前句重叠或顺序有误，请调整时间轴。", i=i))
         if c.end <= c.start:
             raise ValueError(tr("第 {i} 句结束时间须晚于开始时间。", i=i))
-        if not c.text.strip() or not c.spoken.strip():
+        if not c.text.strip() or ((indices is None or i - 1 in indices) and not c.spoken.strip()):
             raise ValueError(tr("第 {i} 句缺少文字。", i=i))
-        if duration is not None and c.end > duration:
+        if duration is not None and c.end > duration and (indices is None or i - 1 in indices):
             raise ValueError(
                 tr("第 {i} 句超出视频 {seconds:.3f} 秒，请调整字幕。", i=i, seconds=(c.end - duration) / 1000)
             )
@@ -176,9 +176,11 @@ def srt(rows):
     )
 
 
-def validate_for_speech(rows, duration):
-    validate(rows, duration)
+def validate_for_speech(rows, duration, indices=None):
+    validate(rows, duration, indices)
     for i, cue in enumerate(rows, 1):
+        if indices is not None and i - 1 not in indices:
+            continue
         if cue.duration < 100:
             raise ValueError(tr("第 {i} 句的时间不足 0.1 秒。", i=i))
         if len(cue.spoken) > 400:
