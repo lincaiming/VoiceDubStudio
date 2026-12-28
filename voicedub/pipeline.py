@@ -9,8 +9,8 @@ from pathlib import Path
 from . import audio, media
 from .i18n import STATUS, tr
 from .library import cache_file, existing, voicefile, voices
-from .models import model_path, ready
-from .paths import PREV
+from .models import model_name, model_path, ready
+from .paths import BUNDLED, PREV, output_folder
 from .subtitles import Cue, stamp, validate_for_speech
 
 
@@ -50,6 +50,10 @@ def checked_span(action, rows, duration, index=-1):
 
 def make_narrator(options, voice, notify):
     # The narrow interface is generate(list[Cue]) -> list[(samples, rate)].
+    if BUNDLED:
+        from .engine import activate
+
+        activate(options["device"])
     from .qwen import Narrator
 
     folder = model_path(options["models"], options["size"])
@@ -59,12 +63,18 @@ def make_narrator(options, voice, notify):
 
 
 def synthesize(rows, paths, voice, opt, redo, synth, emit, abort, status):
-    todo = []
+    groups = {}
     for i, path in paths.items():
+        groups.setdefault(path, []).append(i)
+    todo = []
+    done = 0
+    for path, indices in groups.items():
         if redo or not existing(path):
-            todo.append(i)
+            todo.append(indices[0])
         else:
-            emit("cue", index=i, state="cached")
+            for i in indices:
+                emit("cue", index=i, state="cached")
+                done += 1
     if not todo:
         return
     abort()
@@ -79,8 +89,8 @@ def synthesize(rows, paths, voice, opt, redo, synth, emit, abort, status):
         if any(rows[i].duration > 7500 for i in block):
             block = block[:1]
         for i in block:
-            emit("cue", index=i, state="running")
-        done = total - len(todo) + pos
+            for j in groups[paths[i]]:
+                emit("cue", index=j, state="running")
         status(tr("正在配音  ·  {n} / {total} 句", n=done, total=total), int(78 * done / total))
         try:
             waves = synth.generate([rows[i] for i in block])
@@ -93,7 +103,9 @@ def synthesize(rows, paths, voice, opt, redo, synth, emit, abort, status):
             raise RuntimeError(tr("第 {n} 句合成失败。{reason}", n=block[0] + 1, reason=exc)) from exc
         for i, (x, rate) in zip(block, waves, strict=True):
             audio.write_clip(paths[i], x, rate)
-            emit("cue", index=i, state="generated")
+            for j in groups[paths[i]]:
+                emit("cue", index=j, state="generated")
+                done += 1
         pos += len(block)
         abort()
 
@@ -172,12 +184,13 @@ def work(job, abort, synth=None, emit=lambda *args, **kw: None):
     voice = next((v for v in voices() if v["id"] == opt["voice"]), None)
     if not voice:
         raise ValueError(tr("没有找到音色，请重新添加。"))
-    model_path(opt["models"], opt["size"])  # Validate size before building any cache paths.
-    folder = Path(opt["folder"]).expanduser().resolve() if action == "full" else PREV / voice["id"]
+    model_name(opt["size"])  # Validate size before building any cache paths.
+    folder = output_folder(opt["folder"]) if action == "full" else PREV / voice["id"]
     folder.mkdir(parents=True, exist_ok=True)
     if not os.access(folder, os.W_OK):
         raise ValueError(tr("目录没有写权限，请更换输出目录。"))
-    paths = {i: cache_file(voice, opt, rows[i]) for i in span.indices}
+    script = job.get("script_id", str(source))
+    paths = {i: cache_file(voice, opt, rows[i], script, i, action == "redo") for i in span.indices}
     next(iter(paths.values())).parent.mkdir(parents=True, exist_ok=True)
     synthesize(rows, paths, voice, opt, action == "redo", synth, emit, abort, status)
     with tempfile.TemporaryDirectory(prefix=".vds-", dir=folder) as wd:

@@ -4,9 +4,10 @@ from dataclasses import asdict, dataclass, field
 from pathlib import Path
 
 from .i18n import tr
+from .library import cache_file, existing
 from .media import probe
 from .paths import AUDIO, CAPTIONS, HOME, VIDEO, digest, read_json, write_json
-from .pipeline import checked_span
+from .pipeline import checked_span, select_span
 from .subtitles import Cue, narration, parse
 
 
@@ -17,11 +18,33 @@ class Project:
     info: dict | None = None
     rows: list[Cue] = field(default_factory=list)
     edits: Path | None = None
+    changes: dict[str, str] = field(default_factory=dict)
+    dirty: bool = False
 
-    def edit(self, index, text):
-        self.rows[index].spoken = text.strip()
-        write_json(
-            self.edits, {str(i): c.spoken for i, c in enumerate(self.rows) if c.spoken != narration(c.text)}
+    def edit(self, index, text, *, defer=False):
+        row = self.rows[index]
+        row.spoken = text.strip()
+        if row.spoken == narration(row.text):
+            self.changes.pop(str(index), None)
+        else:
+            self.changes[str(index)] = row.spoken
+        self.dirty = True
+        if not defer:
+            self.flush_edits()
+
+    def flush_edits(self):
+        if self.dirty:
+            write_json(self.edits, self.changes)
+            self.dirty = False
+
+    @property
+    def script_id(self):
+        return self.edits.stem if self.edits else str(self.video)
+
+    def cached(self, action, options, index, voice):
+        span = select_span(action, self.rows, self.info["ms"], index)
+        return action != "redo" and all(
+            existing(cache_file(voice, options, self.rows[i], self.script_id, i)) for i in span.indices
         )
 
     def job(self, action, options, index):
@@ -31,6 +54,7 @@ class Project:
         return dict(
             action=action,
             video=str(self.video),
+            script_id=self.script_id,
             index=index,
             rows=[asdict(c) for c in self.rows],
             options={k: options[k] for k in ("voice", "models", "size", "device", "folder", "mode")},
@@ -88,4 +112,5 @@ def open_files(paths, previous, restoring=False, choose_pair=None):
             for i, row in enumerate(project.rows):
                 if isinstance(edits.get(str(i)), str):
                     row.spoken = edits[str(i)]
+                    project.changes[str(i)] = row.spoken
     return project, ref

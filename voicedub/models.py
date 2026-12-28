@@ -1,11 +1,22 @@
 """Model catalog and integrity checks shared by desktop and workers."""
 
 from pathlib import Path
+from tempfile import TemporaryDirectory
 
 from .i18n import tr
+from .paths import read_json
 
 MODEL_GB = {"0.6B": 2.52, "1.7B": 4.54}
 SIZES = tuple(MODEL_GB)
+MODEL_JSON = (
+    "config.json",
+    "preprocessor_config.json",
+    "speech_tokenizer/config.json",
+    "speech_tokenizer/preprocessor_config.json",
+    "generation_config.json",
+    "tokenizer_config.json",
+    "vocab.json",
+)
 
 
 def model_name(size):
@@ -27,9 +38,9 @@ def ready(folder):
     import json
 
     try:
+        if not all(isinstance(read_json(folder / name), dict) for name in MODEL_JSON):
+            return False
         for part in (folder, folder / "speech_tokenizer"):
-            for f in ("config.json", "preprocessor_config.json"):
-                json.loads((part / f).read_text(encoding="utf-8"))
             with (part / "model.safetensors").open("rb") as fp:
                 size = int.from_bytes(fp.read(8), "little")
                 if not 16 <= size < 32_000_000:
@@ -38,10 +49,8 @@ def ready(folder):
                 end = max(v["data_offsets"][1] for k, v in fields.items() if k != "__metadata__")
                 if (part / "model.safetensors").stat().st_size != 8 + size + end:
                     return False
-        return all(
-            (folder / f).stat().st_size > 1
-            for f in ["generation_config.json", "tokenizer_config.json", "merges.txt", "vocab.json"]
-        )
+        merges = folder / "merges.txt"
+        return merges.is_file() and merges.stat().st_size > 1
     except (ValueError, KeyError, IndexError, TypeError, OSError, AttributeError):
         return False
 
@@ -74,13 +83,27 @@ def ensure_model(root, size, source, notify):
     if source == "ms":
         from modelscope import snapshot_download
 
-        snapshot_download(repo, local_dir=str(folder))
+        options = {}
     elif source == "hf":
         from huggingface_hub import snapshot_download
 
-        snapshot_download(repo_id=repo, local_dir=str(folder), max_workers=3)
+        options = {"max_workers": 3}
     else:
         raise ValueError(tr("未知模型来源。"))
+    snapshot_download(repo, local_dir=str(folder), **options)
+    # SDK metadata can mark damaged local JSON as up-to-date. Refresh just those files separately.
+    broken = [
+        name
+        for name in MODEL_JSON
+        if (folder / name).is_file() and not isinstance(read_json(folder / name), dict)
+    ]
+    if broken:
+        with TemporaryDirectory(dir=folder) as tmp:
+            snapshot_download(repo, local_dir=tmp, allow_patterns=broken, **options)
+            for name in broken:
+                replacement = Path(tmp) / name
+                if isinstance(read_json(replacement), dict):
+                    replacement.replace(folder / name)
     if not ready(folder):
         raise RuntimeError(tr("模型下载未完成，请重试或切换模型来源。"))
     return folder

@@ -4,6 +4,7 @@ import json
 import subprocess as sp
 import time
 import unicodedata
+from fractions import Fraction
 from pathlib import Path
 
 from .i18n import tr
@@ -38,6 +39,48 @@ def _rotated(vs):
     return False
 
 
+def _rate(value):
+    return Fraction(value) if value and value != "0/0" else 0
+
+
+def _video_end(path, video, container, fps):
+    """Return the last picture's end timestamp before subtracting the container origin."""
+    if video.get("duration", "N/A") != "N/A":
+        return float(video.get("start_time", 0)) + float(video["duration"])
+    # FFmpeg writes the end timestamp in Matroska's per-stream DURATION tag.
+    try:
+        h, m, s = video["tags"]["DURATION"].split(":")
+        return int(h) * 3600 + int(m) * 60 + float(s)
+    except (KeyError, ValueError):
+        pass
+    # The container duration may include a longer audio track. Inspect the last video packets only.
+    start = max(0, float(container.get("duration", 0)) - 10)
+    packets = run(
+        [
+            "ffprobe",
+            "-v",
+            "error",
+            "-select_streams",
+            "V:0",
+            "-read_intervals",
+            f"{start}%",
+            "-show_entries",
+            "packet=pts_time,duration_time",
+            "-of",
+            "csv=p=0",
+            Path(path).resolve(),
+        ],
+        timeout=15,
+    )
+    end = 0
+    for line in packets.splitlines():
+        parts = line.split(b",", 2)
+        if len(parts) >= 2 and parts[0] != b"N/A":
+            length = float(parts[1]) if parts[1] != b"N/A" else 1 / (fps or 25)
+            end = max(end, float(parts[0]) + length)
+    return end
+
+
 def probe(path):
     obj = json.loads(
         run(
@@ -64,23 +107,32 @@ def probe(path):
     )
     if not vs:
         raise ValueError(tr("找不到可播放的视频轨道。"))
-    dur = vs.get("duration", "N/A")
-    if dur == "N/A":
-        dur = obj.get("format", {}).get("duration", 0)
-    ms = round(float(dur) * 1000)
-    if ms <= 0:
+    container = obj.get("format", {})
+    origin = float(container.get("start_time", 0))
+    start = round((float(vs.get("start_time", origin)) - origin) * 1000)
+    avg = _rate(vs.get("avg_frame_rate"))
+    rate = _rate(vs.get("r_frame_rate"))
+    # Nominal rates on VFR captures can be the timebase (e.g. 1000 Hz).
+    render_rate = rate if avg <= rate <= 120 else avg
+    ms = round((_video_end(path, vs, container, avg or rate) - origin) * 1000)
+    if ms <= max(0, start):
         raise ValueError(tr("无法识别视频时长。"))
     w, h = vs["width"], vs["height"]
     if _rotated(vs):
         w, h = h, w
-    r = vs.get("avg_frame_rate", "0/1").split("/")
+    audio = next((s for s in obj["streams"] if s["codec_type"] == "audio"), {})
+    audio_start = round((float(audio.get("start_time", origin)) - origin) * 1000)
     return dict(
         ms=ms,
+        video_start=start,
         w=w,
         h=h,
         codec=vs["codec_name"],
-        fps=round(float(r[0]) / max(1, float(r[-1])), 3),
-        audio=any(s["codec_type"] == "audio" for s in obj["streams"]),
+        fps=round(float(avg or rate), 3),
+        render_rate=str(render_rate if render_rate >= 10 else 25),
+        audio=bool(audio),
+        audio_start=audio_start,
+        audio_end=audio_start + round(float(audio.get("duration", 0)) * 1000),
     )
 
 
@@ -189,8 +241,6 @@ def video_export(src, dst, rows, mixpath, mode, info, start, ms, preview, progre
     if mode not in ("burn", "keep", "soft"):
         raise ValueError(tr("请选择字幕显示方式。"))
     tmp = mixpath.parent
-    (tmp / "track.srt").write_text(srt(rows), encoding="utf-8")
-    (tmp / "track.ass").write_text(burn_ass(rows, info), encoding="utf-8")
     cmd = [
         "ffmpeg",
         "-hide_banner",
@@ -206,7 +256,10 @@ def video_export(src, dst, rows, mixpath, mode, info, start, ms, preview, progre
         cmd += ["-ss", f"{start / 1000:.3f}"]
     cmd += ["-i", str(src.resolve()), "-i", str(mixpath.resolve())]
     if mode == "soft":
-        cmd += ["-i", "track.srt"]
+        # Use SRT for timestamps only. Break literal ASS escapes such as \N with invisible resets.
+        plain = srt(rows).replace("\\", r"{\r}\{\r}")
+        (tmp / "track.srt").write_text(plain, encoding="utf-8")
+        cmd += ["-c:s", "text", "-keep_ass_markup", "1", "-i", "track.srt"]
     cmd += ["-map", "0:V:0", "-map", "1:a:0"]
     if mode == "soft":
         cmd += [
@@ -219,11 +272,16 @@ def video_export(src, dst, rows, mixpath, mode, info, start, ms, preview, progre
             "-metadata:s:s:0",
             "language=zho",
         ]
-    if mode in ("keep", "soft") and not preview and info["codec"] in ("h264", "hevc"):
+    copy = mode in ("keep", "soft") and not preview and info["codec"] in ("h264", "hevc")
+    if copy:
         cmd += ["-c:v", "copy"]
     else:
         filters = ["pad=ceil(iw/2)*2:ceil(ih/2)*2"]
+        if mode == "burn" or info["video_start"] > start:
+            # Fill holds before drawing text so cues inside a VFR gap have frames to render on.
+            filters.append(f"fps={info['render_rate']}:start_time=0")
         if mode == "burn":
+            (tmp / "track.ass").write_text(burn_ass(rows, info), encoding="utf-8")
             if BUNDLED and not WINDOWS:
                 # Keep arbitrary user paths out of the FFmpeg filter expression.
                 (tmp / "fonts").symlink_to(ROOT.parent / "fonts", target_is_directory=True)
@@ -272,24 +330,12 @@ def video_export(src, dst, rows, mixpath, mode, info, start, ms, preview, progre
     _encode(cmd, tmp, ms, progress, abort)
     abort()
     result = probe(dst)
-    tolerance = max(90, round(1100 / max(1, info["fps"])))
-    audio = run(
-        [
-            "ffprobe",
-            "-v",
-            "error",
-            "-select_streams",
-            "a:0",
-            "-show_entries",
-            "stream=duration",
-            "-of",
-            "csv=p=0",
-            dst,
-        ]
-    )
+    tolerance = max(90, round(1100 / max(1, result["fps"])))
     if (
         not result["audio"]
+        or abs(result["video_start"] - (info["video_start"] if copy else 0)) > tolerance
         or abs(result["ms"] - ms) > tolerance
-        or abs(float(audio.strip()) * 1000 - ms) > tolerance
+        or abs(result["audio_start"]) > 90
+        or abs(result["audio_end"] - ms) > 90
     ):
         raise ValueError(tr("导出的音轨或画面时长异常，已保留原视频。"))

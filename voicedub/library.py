@@ -9,6 +9,7 @@ from pathlib import Path
 
 from .i18n import tr
 from .media import run
+from .models import SIZES
 from .paths import CACHE, PREV, REFDIR, digest, read_json, write_json
 
 
@@ -120,31 +121,72 @@ def save_pcm(raw, name, transcript):
             shutil.rmtree(tmp)
 
 
-def cache_file(v, opt, c):
+def cache_file(v, opt, c, script=None, index=None, redo=False):
     parts = ["vds-1", v["signature"], opt["size"], c.duration, c.spoken]
-    return CACHE / v["id"] / opt["size"] / (digest(json.dumps(parts, ensure_ascii=False).encode()) + ".wav")
+    folder = CACHE / v["id"] / opt["size"]
+    key = digest(json.dumps(parts, ensure_ascii=False).encode())
+    if script is not None:
+        # A manual retake belongs to this line of this script, even when other lines share the base clip.
+        take = folder / (digest(f"{key}:{script}:{index}".encode()) + ".wav")
+        if redo or take.is_file():
+            return take
+    return folder / (key + ".wav")
 
 
 def existing(path):
     try:
         with wave.open(str(path), "rb") as f:
             n = f.getnframes()
-            return (
-                n > 2000 and f.getsampwidth() == 2 and f.getnchannels() == 1 and len(f.readframes(n)) == 2 * n
-            )
+            if n <= 2000 or f.getsampwidth() != 2 or f.getnchannels() != 1:
+                return False
+            # Detect truncation without reading every clip into the GUI during preflight.
+            f.setpos(n - 1)
+            return len(f.readframes(1)) == 2
     except (OSError, wave.Error, EOFError):
         return False
 
 
+def _local_dir(path):
+    return path.is_dir() and not path.is_symlink() and not path.is_junction()
+
+
+def _remove_empty(folder):
+    if not any(folder.iterdir()):
+        folder.rmdir()
+
+
+def _clear_generated(folder):
+    if not re.fullmatch("[a-f0-9]{32}", folder.name) or not _local_dir(folder):
+        return
+    if folder.parent == CACHE:
+        for size in SIZES:
+            model = folder / size
+            if _local_dir(model):
+                for clip in model.iterdir():
+                    if re.fullmatch(r"[a-f0-9]{64}\.wav", clip.name) and clip.is_file():
+                        clip.unlink()
+                _remove_empty(model)
+    elif folder.parent == PREV:
+        sizes = "|".join(map(re.escape, SIZES))
+        pattern = re.compile(rf"preview-({sizes})\.mp4|line-({sizes})-[0-9]+\.wav")
+        for clip in folder.iterdir():
+            if pattern.fullmatch(clip.name) and clip.is_file():
+                clip.unlink()
+    _remove_empty(folder)
+
+
 def delete_voice(voice):
     folder = voicefile(voice).parent
-    for path in (CACHE / folder.name, PREV / folder.name, folder):
-        if path.exists():
-            shutil.rmtree(path)
+    for root in (CACHE, PREV):
+        _clear_generated(root / folder.name)
+    if _local_dir(folder):
+        for name in ("voice.wav", "info.json"):
+            (folder / name).unlink(missing_ok=True)
+        _remove_empty(folder)
 
 
 def clear_cache():
-    for path in (CACHE, PREV):
-        if path.exists():
-            shutil.rmtree(path)
-        path.mkdir(mode=0o700)
+    for root in (CACHE, PREV):
+        root.mkdir(mode=0o700, exist_ok=True)
+        for folder in root.iterdir():
+            _clear_generated(folder)

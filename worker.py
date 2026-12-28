@@ -44,8 +44,6 @@ def main(argv):
     job = read_json(path)
     if not job:
         raise ValueError(tr("缺少任务文件，请重新启动配音。"))
-    if BUNDLED:
-        engine.activate(job["options"]["device"])
     from voicedub.pipeline import Stopped, work
 
     def abort():

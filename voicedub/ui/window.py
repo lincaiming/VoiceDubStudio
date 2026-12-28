@@ -2,7 +2,7 @@
 
 from pathlib import Path
 
-from PyQt6.QtCore import QUrl
+from PyQt6.QtCore import QTimer, QUrl
 from PyQt6.QtGui import QDesktopServices
 from PyQt6.QtWidgets import QApplication, QDialog, QFileDialog, QMainWindow
 
@@ -11,10 +11,9 @@ from ..i18n import LANGUAGES, set_language, tr
 from ..library import cache_file, existing, voicefile, voices
 from ..media import probe, run
 from ..models import model_path, ready
-from ..paths import BUNDLED, ROOT, SETTINGS, WINDOWS, load_settings, write_json
+from ..paths import BUNDLED, ROOT, SETTINGS, WINDOWS, load_settings, output_folder, write_json
 from ..project import Project, open_files
 from ..resources import download_prompt, plan
-from ..subtitles import narration
 from .dialogs import Settings, VoiceDialog, choose_episode, msg
 from .layout import MODES, build_layout
 from .player import Listen
@@ -57,6 +56,9 @@ class Window(QMainWindow, Listen):
         if (BUNDLED or WINDOWS) and not self.gpu:
             self.opt["device"] = "cpu"
         self.project = Project()
+        self.edit_timer = QTimer(self)
+        self.edit_timer.setSingleShot(True)
+        self.edit_timer.timeout.connect(self.flush_edits)
         self.ports = {}
         self.last = "original"
         self.runner = TaskRunner(self)
@@ -66,6 +68,7 @@ class Window(QMainWindow, Listen):
         self.runner.cancelled.connect(self.cancelled)
         build_layout(self)
         self.runner.cue.connect(self.timeline.cue_status)
+        self.runner.finishing.connect(self.update_controls)
         QApplication.styleHints().colorSchemeChanged.connect(self.system_changed)
         self.fill_voices(self.opt["voice"])
         self.refresh_appearance()
@@ -121,26 +124,33 @@ class Window(QMainWindow, Listen):
         return tr("试听" if "preview" in self.ports else "成片")
 
     def restore(self, load_previous=True):
-        paths = (
-            [Path(self.opt[k]) for k in ["video", "subs"] if self.opt[k] and Path(self.opt[k]).is_file()]
-            if load_previous
-            else []
-        )
-        if paths:
+        paths = [Path(self.opt[k]) for k in ("video", "subs") if load_previous and self.opt[k]]
+        # An incomplete saved pair must not become a deliberately selected subtitle-only project.
+        missing = next((path for path in paths if not path.is_file()), None)
+        if paths and not missing:
             self.import_paths(paths, True)
         self.update_controls()
         self.idle_text()
+        if missing:
+            self.status(tr("上次的素材缺失，请重新导入。找不到 {name}", name=missing.name))
 
     def save(self):
-        self.opt.update(video=str(self.project.video or ""), subs=str(self.project.subtitle or ""))
-        write_json(SETTINGS, self.opt)
+        if self.project.video or self.project.subtitle:
+            self.opt.update(video=str(self.project.video or ""), subs=str(self.project.subtitle or ""))
+        try:
+            write_json(SETTINGS, self.opt)
+        except OSError as exc:
+            msg(self, tr("设置未保存，请检查磁盘空间和写入权限。\n{error}", error=exc))
 
     def refresh_model(self):
         device = self.opt["device"]
         self.deviceText.setText("CPU" if device == "cpu" else self.gpu or tr("未检测到 NVIDIA 显卡"))
-        model = ready(model_path(self.opt["models"], self.opt["size"]))
-        runtime = not BUNDLED or engine.installed(device, self.opt["engines"])
-        ok = model and runtime
+        try:
+            model = ready(model_path(self.opt["models"], self.opt["size"]))
+            runtime = not BUNDLED or engine.installed(device, self.opt["engines"])
+            ok = model and runtime
+        except (OSError, RuntimeError, ValueError):
+            ok = False
         title = (
             "资源已就绪" if ok else "缺少本地资源" if self.opt["source"] == "offline" else "首次使用按需下载"
         )
@@ -235,6 +245,10 @@ class Window(QMainWindow, Listen):
     def pick_folder(self):
         d = QFileDialog.getExistingDirectory(self, tr("选择成片目录"), self.opt["folder"])
         if d:
+            try:
+                output_folder(d)
+            except (ValueError, OSError, RuntimeError) as exc:
+                return msg(self, exc)
             self.opt["folder"] = d
             self.fname.setText(d)
             self.save()
@@ -284,6 +298,8 @@ class Window(QMainWindow, Listen):
         if self.busy:
             return
         try:
+            self.edit_timer.stop()
+            self.project.flush_edits()
             project, reference = open_files(
                 paths, self.project, restoring, lambda v, s: choose_episode(self, v, s)
             )
@@ -336,9 +352,9 @@ class Window(QMainWindow, Listen):
             status = "invalid"
         elif self.project.info and c.end > self.project.info["ms"]:
             status = "outside"
-        elif v and existing(cache_file(v, self.opt, c)):
+        elif v and existing(cache_file(v, self.opt, c, self.project.script_id, i)):
             status = "cached"
-        elif c.spoken != narration(c.text):
+        elif str(i) in self.project.changes:
             status = "updated"
         else:
             status = "new"
@@ -355,9 +371,16 @@ class Window(QMainWindow, Listen):
         self.view.media.pause()
         self.view.seek(self.project.rows[i].start)
 
+    def flush_edits(self):
+        try:
+            self.project.flush_edits()
+        except OSError as e:
+            self.status(str(e))
+
     def edit(self, index, text):
         try:
-            self.project.edit(index, text)
+            self.project.edit(index, text, defer=self.edit_timer.isActive())
+            self.edit_timer.start(300)
         except OSError as e:
             self.status(str(e))
         else:
@@ -374,6 +397,7 @@ class Window(QMainWindow, Listen):
         self.timeline.controls(self.busy)
         self.listenBtn.setEnabled(bool(self.profile) and not self.busy)
         self.abortBtn.setVisible(self.busy)
+        self.abortBtn.setEnabled(self.runner.cancellable)
         self.full.setVisible(not self.busy)
 
     def status(self, text, pct=None):
@@ -426,8 +450,6 @@ class Window(QMainWindow, Listen):
             return
         if not self.opt["voice"] and not self.voices_dialog():
             return
-        if not self.ensure_device():
-            return
         try:
             job = self.project.job(action, self.opt, self.timeline.current)
         except ValueError as e:
@@ -442,12 +464,18 @@ class Window(QMainWindow, Listen):
         self.prepare(action, job)
 
     def prepare(self, action, job=None):
-        if not self.ensure_device():
-            return
         try:
-            stages = plan(self.opt, action)
+            if job and action == "full":
+                output_folder(job["options"]["folder"])
+            cached = False
+            if job and self.profile:
+                voice = self.profile[self.voicelist.currentIndex()]
+                cached = self.project.cached(action, job["options"], job["index"], voice)
+            if not cached and not self.ensure_device():
+                return
+            stages = plan(self.opt, action, cached=cached)
             prompt, enough = download_prompt(self.opt, stages)
-        except (OSError, ValueError) as exc:
+        except (OSError, RuntimeError, ValueError) as exc:
             return msg(self, exc)
         if not stages:
             return self.status(tr("资源已就绪"), 100)
@@ -459,8 +487,9 @@ class Window(QMainWindow, Listen):
         self.update_controls()
 
     def cancel(self):
-        self.runner.cancel()
-        self.status(tr("正在取消…"), -1)
+        if self.runner.cancellable:
+            self.runner.cancel()
+            self.status(tr("正在取消…"), -1)
 
     def cancelled(self):
         self.refresh_model()
@@ -505,12 +534,19 @@ class Window(QMainWindow, Listen):
 
     def closeEvent(self, e):
         if self.busy:
-            if not self.runner.stopping and msg(
+            if self.runner.cancellable and msg(
                 self, tr("已有任务正在进行，是否先取消？完成取消后可关闭窗口。"), "关闭", True
             ):
                 self.cancel()
             e.ignore()
             return
+        try:
+            self.project.flush_edits()
+        except OSError as exc:
+            if not msg(self, tr("朗读稿未保存，仍要关闭吗？\n{error}", error=exc), "关闭", True):
+                e.ignore()
+                return
+        self.edit_timer.stop()
         self.save()
         self.player.stop()
         self.player.setSource(QUrl())

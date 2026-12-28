@@ -75,6 +75,15 @@ def init():
         d.mkdir(parents=True, exist_ok=True, mode=0o700)
 
 
+def output_folder(path):
+    from .i18n import tr
+
+    folder = Path(path).expanduser().resolve()
+    if any(folder.is_relative_to(root.resolve()) for root in (CACHE, PREV, REFDIR)):
+        raise ValueError(tr("成片不能保存到缓存、试听或音色目录，请选择其他目录。"))
+    return folder
+
+
 def read_json(path, default=None):
     try:
         return json.loads(Path(path).read_text(encoding="utf-8"))

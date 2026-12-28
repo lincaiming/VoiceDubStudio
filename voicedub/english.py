@@ -39,6 +39,8 @@ EN = {
     "先试听片头，确认后导出完整视频": "Listen to the intro, then export your video.",
     "字幕已就绪，请选择本集视频": "Subtitles ready. Select this episode’s video.",
     "视频已就绪，请导入字幕": "Video ready. Import subtitles.",
+    "上次的素材缺失，请重新导入。找不到 {name}": "Could not find {name}. Import your files again.",
+    "设置未保存，请检查磁盘空间和写入权限。\n{error}": "Settings could not be saved. Check disk space and write permissions.\n{error}",
     "{device} 引擎 · {gb:.2f} GB": "{device} engine · {gb:.2f} GB",
     "{size} 模型 · {gb:.2f} GB": "{size} model · {gb:.2f} GB",
     "磁盘 {n} · 建议预留 {need:.2f} GB · 可用 {free:.2f} GB": "Drive {n} · Allow {need:.2f} GB · {free:.2f} GB free",
@@ -274,6 +276,7 @@ EN = {
     "缺少本地资源": "Missing resources",
     "首次使用按需下载": "Download on first use",
     "选择成片目录": "Choose output folder",
+    "成片不能保存到缓存、试听或音色目录，请选择其他目录。": "Choose an output folder outside the cache, previews and voice library.",
     "选择视频和字幕": "Choose video and subtitles",
     "视频和字幕 (*.mp4 *.mov *.mkv *.m4v *.webm *.avi *.srt *.vtt);;所有文件 (*)": "Video and subtitles (*.mp4 *.mov *.mkv *.m4v *.webm *.avi *.srt *.vtt);;All files (*)",
     "选择视频": "Choose a video",
@@ -296,5 +299,6 @@ EN = {
     "{tag}已生成  ·  {n} 句": "{tag} ready  ·  Lines {n}",
     "已有任务正在进行，是否先取消？完成取消后可关闭窗口。": "A task is in progress. Cancel it? You can close this window when it stops.",
     "关闭": "Close",
+    "朗读稿未保存，仍要关闭吗？\n{error}": "Script edits could not be saved. Close anyway?\n{error}",
     "缺少任务文件，请重新启动配音。": "Job file missing. Start dubbing again.",
 }

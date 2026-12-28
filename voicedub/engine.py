@@ -168,10 +168,29 @@ def check_imports(device):
 
 def disk_plan(device, directory=None):
     root = engine_dir(device, directory)
-    cache = root.parent / "downloads" if root.parent != HOME / "engines" else HOME / "downloads"
+    custom = root.parent != HOME / "engines"
+    cache = root.parent / ".vds-downloads" if custom else HOME / "downloads"
+    if cache.resolve() != cache:
+        raise ValueError(tr("引擎目录异常，请移走后重试。\n{root}", root=cache))
     items = list(specs(device))
-    paths = [cache / url.rsplit("/", 1)[-1].replace("%2B", "+") for _, _, url in items]
-    extra = sum(size for (size, _, _), p in zip(items, paths) if not p.is_file() or p.stat().st_size != size)
+    paths = []
+    extra = 0
+    for size, sha, url in items:
+        path = cache / url.rsplit("/", 1)[-1].replace("%2B", "+")
+        legacy = root.parent / "downloads" / path.name
+        # A custom root's old downloads/ may contain the user's own files. Only read verified wheels.
+        if custom and verified(legacy, size, sha):
+            paths.append(legacy)
+            continue
+        paths.append(path)
+        if path.is_file() and path.stat().st_size == size:
+            continue
+        partial = path.with_suffix(".part")
+        present = partial.stat().st_size if partial.is_file() else 0
+        if present < size:
+            extra += size - present
+        elif not verified(partial, size, sha):
+            extra += size
     unpacked = (8 if WINDOWS else 10) if device == "cuda" else 2.3
     return cache, items, paths, extra, int(unpacked * 1e9) + extra
 
@@ -214,7 +233,10 @@ def prepare(device, notify):
                 )
                 last = pct
 
-        fetch(url, path, size, sha, tick)
+        if path.parent == cache:
+            fetch(url, path, size, sha, tick)
+        else:
+            tick(size)
         done += size
     root.mkdir(parents=True)
     (root / ".vds-install").touch()
@@ -229,6 +251,8 @@ def prepare(device, notify):
     check_imports(device)
     (root / ".ready").touch()
     for p in paths:
+        if p.parent != cache:
+            continue
         try:
             p.unlink(missing_ok=True)
         except OSError:

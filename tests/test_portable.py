@@ -10,6 +10,7 @@ import tempfile
 import unittest
 import zipfile
 from pathlib import Path
+from types import SimpleNamespace
 from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
@@ -67,6 +68,79 @@ class PortableTests(unittest.TestCase):
         with patch("urllib.request.urlopen", return_value=Response(b"123456789")):
             self.download()
         self.assertEqual(self.dest.read_bytes(), b"123456789")
+
+    def test_disk_plan_counts_only_missing_wheel_bytes(self):
+        w = self.engine
+        with patch.object(w, "specs", return_value=[(9, self.sha, self.source)]):
+            cache, _, paths, amount, required = w.disk_plan("cpu", self.temp)
+            self.assertEqual(amount, 9)
+            cache.mkdir()
+            partial = paths[0].with_suffix(".part")
+            for data, missing in ((b"123", 6), (b"123456789", 0), (b"123456780", 9), (b"0123456789", 9)):
+                partial.write_bytes(data)
+                plan = w.disk_plan("cpu", self.temp)
+                self.assertEqual(plan[3:], (missing, required - (9 - missing)))
+
+    def test_prepare_preserves_custom_downloads(self):
+        w = self.engine
+        for existing in (b"123456789", b"user data"):
+            base = self.temp / existing.decode()
+            original = base / "downloads" / "alpha.whl"
+            original.parent.mkdir(parents=True)
+            original.write_bytes(existing)
+            partial = original.with_suffix(".part")
+            partial.write_bytes(b"other data")
+            with (
+                patch.dict(os.environ, VDS_ENGINES=str(base)),
+                patch.object(w, "specs", return_value=[(9, self.sha, self.source)]),
+                patch("urllib.request.urlopen", return_value=Response(b"123456789")) as fetch,
+                patch("shutil.disk_usage", return_value=SimpleNamespace(free=10**10)),
+                patch.object(w, "unpack") as unpack,
+                patch.object(w, "check_imports"),
+                patch("voicedub.offline.isolate"),
+                patch.object(sys, "path", sys.path.copy()),
+            ):
+                cache = w.disk_plan("cpu")[0]
+                self.assertNotEqual(cache, original.parent)
+                w.prepare("cpu", lambda *args: None)
+                self.assertEqual(fetch.call_count, int(existing != b"123456789"))
+                unpack.assert_called_once()
+                self.assertEqual(original.read_bytes(), existing)
+                self.assertEqual(partial.read_bytes(), b"other data")
+                self.assertFalse((cache / original.name).exists())
+
+    def test_model_json_integrity_and_repair(self):
+        from voicedub import models
+
+        root = models.model_path(self.temp, "0.6B")
+        header = b'{"layer":{"data_offsets":[0,1]}}'
+        for part in (root, root / "speech_tokenizer"):
+            part.mkdir()
+            for name in ("config.json", "preprocessor_config.json"):
+                (part / name).write_text('{"test":1}', encoding="utf-8")
+            (part / "model.safetensors").write_bytes(len(header).to_bytes(8, "little") + header + b"1")
+        (root / "merges.txt").write_text("ab cd", encoding="utf-8")
+        configs = ("generation_config.json", "tokenizer_config.json", "vocab.json")
+        for name in configs:
+            (root / name).write_text('{"test":1}', encoding="utf-8")
+        self.assertTrue(models.ready(root))
+        for name in configs:
+            path = root / name
+            for broken in ("not-json", "[]", "null"):
+                path.write_text(broken, encoding="utf-8")
+                self.assertFalse(models.ready(root), (name, broken))
+            path.write_text('{"test":1}', encoding="utf-8")
+
+        def snapshot(repo, local_dir, allow_patterns=None, **kwargs):
+            if allow_patterns:
+                self.assertEqual(allow_patterns, ["generation_config.json"])
+                (Path(local_dir) / allow_patterns[0]).write_text('{"test":1}', encoding="utf-8")
+
+        for source, module in (("hf", "huggingface_hub"), ("ms", "modelscope")):
+            (root / "generation_config.json").write_text("broken", encoding="utf-8")
+            with patch.dict(sys.modules, {module: SimpleNamespace(snapshot_download=snapshot)}):
+                models.ensure_model(self.temp, "0.6B", source, lambda text: None)
+            self.assertTrue(models.ready(root))
 
     def test_reject_corruption_and_external_url(self):
         with (

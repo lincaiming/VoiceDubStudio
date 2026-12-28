@@ -343,7 +343,7 @@ class Settings(QDialog):
             self.info.setText(
                 "   /   ".join(name + tr(" 已就绪" if ok else " 待下载") for name, ok in entries)
             )
-        except (OSError, ValueError):
+        except (OSError, RuntimeError, ValueError):
             self.info.setText(tr("路径不可用"))
 
     def commit(self, download=False):
@@ -353,12 +353,19 @@ class Settings(QDialog):
             return msg(self, tr("请选择模型目录。"))
         if download and self.source.currentData() == "offline":
             return msg(self, tr("请先选择模型下载来源。"))
+        try:
+            models = str(Path(self.path.text()).expanduser().resolve())
+            engines = self.opt["engines"]
+            if BUNDLED:
+                engines = str(Path(self.engine_path.text()).expanduser().resolve())
+        except (OSError, RuntimeError, ValueError):
+            return msg(self, tr("路径不可用"))
         self.download = bool(download)
         self.opt.update(
             device=self.device.currentData(),
             source=self.source.currentData(),
-            engines=str(Path(self.engine_path.text()).expanduser().resolve()),
-            models=str(Path(self.path.text()).expanduser().resolve()),
+            engines=engines,
+            models=models,
         )
         self.accept()
 

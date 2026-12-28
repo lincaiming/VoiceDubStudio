@@ -12,6 +12,7 @@ from ..paths import HOME, ROOT, WINDOWS, worker_exe, write_json
 class TaskRunner(QObject):
     progress = pyqtSignal(str, int)
     cue = pyqtSignal(int, str, object)
+    finishing = pyqtSignal()
     completed = pyqtSignal(dict)
     failed = pyqtSignal(str)
     cancelled = pyqtSignal()
@@ -25,6 +26,10 @@ class TaskRunner(QObject):
     @property
     def busy(self):
         return self.process is not None
+
+    @property
+    def cancellable(self):
+        return self.busy and not self.stopping and not (self.reply and self.step == self.stage_count)
 
     def start(self, stages, options, job=None):
         if self.busy or not stages:
@@ -99,6 +104,10 @@ class TaskRunner(QObject):
                     self.error = ev["text"]
                 elif op == "done" and ev["action"] == self.action:
                     self.reply = ev
+                    if self.step == self.stage_count:
+                        # A late cancellation cannot undo an already published result.
+                        self.stopping = False
+                        self.finishing.emit()
             except (ValueError, KeyError, TypeError):
                 continue
 
@@ -108,7 +117,7 @@ class TaskRunner(QObject):
             self._finish(1)
 
     def cancel(self):
-        if not self.busy or self.stopping:
+        if not self.cancellable:
             return
         self.stopping = True
         proc = self.process

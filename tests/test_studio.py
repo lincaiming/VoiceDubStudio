@@ -148,6 +148,24 @@ class StudioTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             subtitles.parse(x)
 
+    def test_narration_dates_decimals_and_grouped_numbers(self):
+        cases = {
+            "寿命12.5年": "寿命十二点五年",
+            "平均0.25年": "平均零点二五年",
+            "日期 2026-12-29": "日期二零二六年十二月二十九日",
+            "电话 010-12345678": "电话零一零，一二三四五六七八",
+            "价格12,345.60元": "价格一万二千三百四十五点六零元",
+            "共 ２０２６ 年": "共二零二六年",
+            "至少 １１００ 人": "至少一千一百人",
+            "范围3-5米": "范围三到五米",
+        }
+        sub = c.HOME / "numbers.srt"
+        for text, spoken in cases.items():
+            with self.subTest(text=text):
+                sub.write_text(f"1\n00:00:00,100 --> 00:00:01,500\n{text}\n", encoding="utf-8")
+                cue = subtitles.parse(sub)[0]
+                self.assertEqual((cue.text, cue.spoken), (text, spoken))
+
     def test_invalid_timing(self):
         with self.assertRaises(ValueError):
             subtitles.validate(self.rows, 2200)
@@ -176,6 +194,119 @@ class StudioTests(unittest.TestCase):
             self.assertNotEqual(key, library.cache_file(self.v, self.opt, cue))
         self.assertNotEqual(key, library.cache_file(self.v, self.opt | dict(size="1.7B"), self.rows[0]))
         self.assertNotEqual(key, library.cache_file(self.v | dict(signature="new"), self.opt, self.rows[0]))
+        truncated = c.HOME / "truncated.wav"
+        truncated.write_bytes((c.HOME / "sample.wav").read_bytes()[:-1])
+        self.assertFalse(library.existing(truncated))
+
+    def test_cleaning_protects_exports_and_unrelated_files(self):
+        voice = library.save_voice(c.HOME / "sample.wav", "清理测试", "测试")
+        ident = voice["id"]
+        cached = library.cache_file(voice, self.opt, self.rows[0])
+        preview = c.PREV / ident / "preview-0.6B.mp4"
+        line = preview.parent / "line-0.6B-0.wav"
+        for clip in (cached, preview, line):
+            clip.parent.mkdir(parents=True, exist_ok=True)
+            clip.touch()
+        saved = []
+        for folder in (cached.parent, preview.parent, library.voicefile(voice).parent):
+            for name in ("成片.mp4", "成片.tsv", "recording.wav"):
+                path = folder / name
+                path.write_bytes(b"original")
+                saved.append(path)
+            with self.assertRaises(ValueError):
+                c.output_folder(folder)
+            self.opt["folder"] = str(folder)
+            with self.assertRaises(ValueError):
+                self.render()
+        if os.name != "nt":
+            link = c.HOME / "linked-output"
+            link.symlink_to(c.CACHE, target_is_directory=True)
+            with self.assertRaises(ValueError):
+                c.output_folder(link / "output")
+        library.clear_cache()
+        self.assertFalse(any(p.exists() for p in (cached, preview, line)))
+        self.assertTrue(library.voicefile(voice).exists())
+        library.delete_voice(voice)
+        self.assertFalse(library.voicefile(voice).exists())
+        self.assertTrue(all(p.read_bytes() == b"original" for p in saved))
+
+    def test_duplicate_lines_and_independent_retake(self):
+        from voicedub.project import Project
+
+        rows = [subtitles.Cue(t, t + 900, "重复", "重复") for t in (0, 1200)]
+        project = Project(self.video, self.sub, dict(ms=2800), rows, c.HOME / "edits/duplicate.json")
+        self.opt["mode"] = "keep"
+        events = []
+
+        def capture(event, **data):
+            if event == "cue" and data["state"] == "generated":
+                events.append(data["index"])
+
+        w.work(project.job("full", self.opt, 0), lambda: None, self.tone, capture)
+        self.assertEqual(events, [0, 1])
+        self.assertEqual(self.tone.requests, ["重复"])
+        shared = library.cache_file(self.v, self.opt, rows[0])
+        before = shared.read_bytes()
+        w.work(project.job("redo", self.opt, 0), lambda: None, self.tone)
+        self.assertEqual(self.tone.requests, ["重复", "重复"])
+        retake = library.cache_file(self.v, self.opt, rows[0], project.script_id, 0)
+        self.assertNotEqual(shared, retake)
+        self.assertTrue(library.existing(retake))
+        self.assertEqual(shared.read_bytes(), before)
+        self.assertEqual(shared, library.cache_file(self.v, self.opt, rows[1], project.script_id, 1))
+        self.assertEqual(shared, library.cache_file(self.v, self.opt, rows[0], "another", 0))
+        self.assertTrue(project.cached("full", self.opt, 0, self.v))
+        self.assertFalse(project.cached("redo", self.opt, 0, self.v))
+        with patch.object(w, "BUNDLED", True), patch("voicedub.engine.activate") as activate:
+            w.work(project.job("full", self.opt, 0), lambda: None)
+            activate.assert_not_called()
+
+    def test_offline_cached_gui_skips_device_and_model(self):
+        from studio import Window, app_create
+
+        app = app_create()
+        self.opt.update(source="offline", mode="keep")
+        c.write_json(c.SETTINGS, self.opt)
+        win = Window(restore=False)
+        self.addCleanup(lambda app=app: win.close())
+        sub = c.HOME / "offline.srt"
+        sub.write_bytes(self.sub.read_bytes())
+        win.import_paths([self.video, sub])
+        win.opt["device"] = "cuda"
+        win.project.edit(0, "离线缓存测试")
+        win.project.edit(1, "尚未生成的句子")
+        w.work(win.project.job("line", win.opt, 0), lambda: None, self.tone)
+        with (
+            patch.object(win.runner, "start") as launch,
+            patch.object(win, "ensure_device", return_value=False) as device,
+            patch("voicedub.resources.ready") as ready_check,
+        ):
+            win.start("line")
+            self.assertEqual(launch.call_args.args[0], ("line",))
+            device.assert_not_called()
+            ready_check.assert_not_called()
+            for action in ("redo", "preview", "full"):
+                win.start(action)
+            self.assertEqual(device.call_count, 3)
+            launch.assert_called_once()
+
+    def test_offline_worker_exports_entirely_from_cache(self):
+        self.opt.update(mode="keep", source="offline", device="cuda")
+        self.job["rows"][0]["spoken"] = "纯缓存导出"
+        self.render()
+        self.opt["folder"] = str(c.HOME / "cached-worker")
+        job = c.HOME / "jobs/cached.json"
+        c.write_json(job, self.job)
+        output = subprocess.check_output(
+            [c.worker_exe(), "-B", "-X", "utf8", str(c.ROOT / "worker.py"), "run", str(job)],
+            cwd=c.ROOT,
+            env=dict(os.environ, VDS_ENGINES=str(c.HOME / "missing-engine")),
+            timeout=45,
+        )
+        self.assertIn(b'"event": "done"', output)
+        self.assertEqual(output.count(b'"state": "cached"'), 2)
+        out = next(Path(self.opt["folder"]).glob("*.mp4"))
+        self.assertTrue(media.probe(out)["audio"])
 
     def test_size_selection(self):
         root = c.HOME / "models"
@@ -696,6 +827,24 @@ class StudioTests(unittest.TestCase):
         self.assertIs(open_files([c.HOME / "sample.wav"], project)[0], project)
         with self.assertRaises(ValueError):
             open_files([self.sub, sub], project)
+
+    def test_incremental_script_edits_and_flush(self):
+        from voicedub.project import Project, open_files
+
+        sub = c.HOME / "incremental.srt"
+        sub.write_text(TEXT, encoding="utf-8")
+        project, _ = open_files([sub], Project())
+        project.edit(1, "已有修改")
+        restored, _ = open_files([sub], Project())
+        with patch("voicedub.project.narration", wraps=subtitles.narration) as narration:
+            restored.edit(0, "输入中", defer=True)
+            narration.assert_called_once_with(restored.rows[0].text)
+        self.assertEqual(c.read_json(restored.edits), {"1": "已有修改"})
+        restored.edit(0, "最终内容", defer=True)
+        restored.flush_edits()
+        self.assertEqual(c.read_json(restored.edits), {"0": "最终内容", "1": "已有修改"})
+        restored.edit(0, project.rows[0].spoken)
+        self.assertEqual(c.read_json(restored.edits), {"1": "已有修改"})
 
     def test_preview_bounds(self):
         cues = [subtitles.Cue(t, t + 1500, "语句", "语句") for t in (750, 15000, 16600)]

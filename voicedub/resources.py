@@ -8,8 +8,10 @@ from .models import model_path, model_space, ready
 from .paths import BUNDLED
 
 
-def plan(options, action):
+def plan(options, action, *, cached=False):
     """Return the ordered worker stages. A download-only request never renders a project."""
+    if cached and action in ("line", "preview", "full"):
+        return (action,)
     stages = []
     if BUNDLED and not engine.installed(options["device"], options["engines"]):
         stages.append("setup")

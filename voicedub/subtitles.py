@@ -3,6 +3,7 @@
 import html
 import re
 from dataclasses import dataclass
+from datetime import date
 from pathlib import Path
 
 from .i18n import tr
@@ -33,6 +34,7 @@ def timecode(t):
 
 
 DIGITS = "零一二三四五六七八九"
+FULLWIDTH = str.maketrans("０１２３４５６７８９．－", "0123456789.-")
 
 
 def _zh_4(whole, lead=False, zero=False):
@@ -88,7 +90,7 @@ UNITS = {
     "％": "%",
 }
 NUM = re.compile(
-    r"(?<![A-Za-z0-9_.])([±+\-−]?)(\d+(?:\.\d+)?)(?:\s*("
+    r"(?<![A-Za-z0-9_.])([±+\-−]?)((?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d+)?)(?:\s*("
     + "|".join(map(re.escape, UNITS))
     + r")(?![A-Za-z0-9²³°/]))?"
 )
@@ -97,11 +99,31 @@ QUANTIFIERS = re.compile(
 )
 
 
+def _digits(number):
+    return "".join(DIGITS[int(n)] for n in number)
+
+
+def _date(m):
+    year, month, day = m.groups()
+    try:
+        d = date(int(year), int(month), int(day))
+    except ValueError:
+        return m[0]
+    return f"{_digits(year)}年{zh_num(str(d.month))}月{zh_num(str(d.day))}日"
+
+
 def narration(text):
     text = "，".join(line.strip() for line in text.splitlines() if line.strip())
     text = re.sub(r"([。？！、，,.!?；：])，", r"\1", text)
     if not re.search("[一-鿿]", text):
         return text
+    text = text.translate(FULLWIDTH)
+    text = re.sub(r"(?<![A-Za-z0-9])(\d{4})-(\d{1,2})-(\d{1,2})(?!\d)", _date, text)
+    text = re.sub(
+        r"(?<!\d)(0\d{2,3})-(\d{7,8})(?!\d)",
+        lambda m: _digits(m[1]) + "，" + _digits(m[2]),
+        text,
+    )
     text = re.sub(r"(?<=\d)\s*[-–—~～]\s*(?=\d)", "到", text)
 
     def convert(m):
@@ -115,10 +137,11 @@ def narration(text):
             and re.search(r"[A-Za-z][ -]$", m.string[: m.start()])
         ):
             return m[0]
-        if not u and m.end() < len(m.string) and m.string[m.end()] == "年" and len(n) == 4:
-            return "".join(DIGITS[int(i)] for i in n)
         after = m.string[m.end() :]
-        word = zh_num(n, cardinal=bool(u or "." in n or QUANTIFIERS.match(after)))
+        if not u and not sign and re.fullmatch(r"\d{4}", n) and after.lstrip().startswith("年"):
+            return _digits(n)
+        cardinal = bool(u or "." in n or "," in n or QUANTIFIERS.match(after))
+        word = zh_num(n.replace(",", ""), cardinal=cardinal)
         unit = UNITS.get(u, "")
         if (
             n == "2"
