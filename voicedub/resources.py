@@ -29,7 +29,9 @@ def download_prompt(options, stages):
     total = 0
 
     def reserve(folder, required):
-        parent = next(p for p in (folder, *folder.parents) if p.exists())
+        parent = next((p for p in (folder, *folder.parents) if p.exists()), None)
+        if parent is None or not parent.is_dir():
+            raise ValueError(tr("无法访问 {folder}，请检查存储设备或更换目录。", folder=folder))
         disk = parent.stat().st_dev
         disks[disk] = disks.get(disk, 0) + required
         free[disk] = shutil.disk_usage(parent).free

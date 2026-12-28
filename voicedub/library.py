@@ -21,25 +21,47 @@ def recognize(src):
     return ""
 
 
-def voicefile(v):
-    ident = v["id"]
-    if not re.fullmatch("[a-f0-9]{32}", ident):
+def checked_voice_id(ident):
+    if not isinstance(ident, str) or not re.fullmatch("[a-f0-9]{32}", ident):
         raise ValueError(tr("音色编号无效。"))
-    return REFDIR / ident / "voice.wav"
+    return ident
 
 
-def voices():
+def voicefile(v):
+    return REFDIR / checked_voice_id(v["id"]) / "voice.wav"
+
+
+def _valid_voice(folder, v):
+    if not isinstance(v, dict) or v.get("id") != folder.name:
+        return False
+    if not all(isinstance(v.get(k), str) and v[k].strip() for k in ("name", "text", "signature")):
+        return False
+    duration = v.get("duration")
+    if not isinstance(duration, (float, int)) or not 2.98 <= duration <= 30:
+        return False
+    try:
+        with wave.open(str(folder / "voice.wav"), "rb") as f:
+            if (f.getframerate(), f.getnchannels(), f.getsampwidth()) != (24000, 1, 2):
+                return False
+            if round(f.getnframes() / 24000, 3) != duration:
+                return False
+            f.setpos(f.getnframes() - 1)
+            return len(f.readframes(1)) == 2
+    except (OSError, EOFError, wave.Error):
+        return False
+
+
+def voices(invalid=None):
     result = []
     for p in REFDIR.glob("*/info.json"):
-        v = read_json(p, {})
-        if (
-            isinstance(v, dict)
-            and re.fullmatch("[a-f0-9]{32}", p.parent.name)
-            and v.get("id") == p.parent.name
-            and (p.parent / "voice.wav").is_file()
-            and all(k in v for k in ("name", "text", "signature", "duration"))
-        ):
+        folder = p.parent
+        if not re.fullmatch("[a-f0-9]{32}", folder.name):
+            continue
+        v = read_json(p)
+        if _valid_voice(folder, v):
             result.append(v)
+        elif invalid is not None:
+            invalid.append(folder.name)
     return sorted(result, key=lambda item: item["name"])
 
 

@@ -89,10 +89,10 @@ UNITS = {
     "%": "%",
     "％": "%",
 }
+UNIT_PATTERN = "|".join(map(re.escape, UNITS))
 NUM = re.compile(
-    r"(?<![A-Za-z0-9_.])([±+\-−]?)((?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d+)?)(?:\s*("
-    + "|".join(map(re.escape, UNITS))
-    + r")(?![A-Za-z0-9²³°/]))?"
+    r"(?<![A-Za-z0-9_.])([±+\-−]?)((?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d+)?)"
+    rf"(?:\s*({UNIT_PATTERN})(?![A-Za-z0-9²³°/]))?"
 )
 QUANTIFIERS = re.compile(
     r"\s*(?:米|毫米|厘米|公里|千米|次|秒|个|分钟|小时|天|月|日|段|条|组|台|人|元|块|万|亿|吨|克|千克|公斤|升|毫升|帧|瓦|倍|层)"
@@ -112,19 +112,41 @@ def _date(m):
     return f"{_digits(year)}年{zh_num(str(d.month))}月{zh_num(str(d.day))}日"
 
 
+def _clock(m):
+    hour, minute, second = m.groups()
+    value = zh_num(str(int(hour))) + "点"
+    if int(minute):
+        value += zh_num(minute) + "分"
+    if second and int(second):
+        return value + ("零分" if not int(minute) else "") + zh_num(second) + "秒"
+    return value if int(minute) else value + "整"
+
+
 def narration(text):
     text = "，".join(line.strip() for line in text.splitlines() if line.strip())
     text = re.sub(r"([。？！、，,.!?；：])，", r"\1", text)
     if not re.search("[一-鿿]", text):
         return text
     text = text.translate(FULLWIDTH)
-    text = re.sub(r"(?<![A-Za-z0-9])(\d{4})-(\d{1,2})-(\d{1,2})(?!\d)", _date, text)
+    # Read labelled identifiers before interpreting hyphens as dates or ranges.
     text = re.sub(
-        r"(?<!\d)(0\d{2,3})-(\d{7,8})(?!\d)",
-        lambda m: _digits(m[1]) + "，" + _digits(m[2]),
+        r"((?:编号|订单号|序列号|单号)\s*[:：]?\s*)(\d+(?:-\d+)*)(?![A-Za-z0-9])",
+        lambda m: m[1] + "杠".join(map(_digits, m[2].split("-"))),
         text,
     )
-    text = re.sub(r"(?<=\d)\s*[-–—~～]\s*(?=\d)", "到", text)
+    text = re.sub(r"(?<![A-Za-z0-9])(\d{4})-(\d{1,2})-(\d{1,2})(?!\d)", _date, text)
+    text = re.sub(r"(?<![\d:])([01]?\d|2[0-3]):([0-5]\d)(?::([0-5]\d))?(?![\d:])", _clock, text)
+    text = re.sub(
+        r"(?<!\d)(?:0\d{2,3}-\d{7,8}|[48]00-\d{3}-\d{4}|1[3-9]\d-\d{4}-\d{4})(?!\d)",
+        lambda m: "，".join(map(_digits, m[0].split("-"))),
+        text,
+    )
+    text = re.sub(
+        r"(?<![A-Za-z0-9_.])(\d+(?:\.\d+)?)\s*[%％]?\s*[-–—~～]\s*(?=\d+(?:\.\d+)?\s*[%％])",
+        r"\1%到",
+        text,
+    )
+    text = re.sub(rf"(?<=\d)\s*({UNIT_PATTERN})?\s*[-–—~～]\s*(?=\d)", r"\1到", text)
 
     def convert(m):
         sign, n, u = m.groups()
@@ -160,7 +182,25 @@ def narration(text):
 
 
 def parse(path):
-    raw = Path(path).read_bytes()
+    return parse_bytes(Path(path).read_bytes())
+
+
+# Only consume known caption markup. In particular, preserve comparisons and generic types.
+MARKUP = re.compile(
+    r"<(?:/?(?:b|i|u|s|ruby|rt|c|v|lang|font)|(?:b|i|u|c)(?:\.[^.<>\s]+)+|"
+    r"(?:v|lang|font)\s+[^<>\n]+|(?:\d+:)?\d{2}:\d{2}\.\d{3})>|\{\\[^}]*\}",
+    re.IGNORECASE,
+)
+
+
+def _entity(m):
+    key = m[0][1:]
+    if key.startswith("#"):
+        return html.unescape(m[0])
+    return html.entities.html5.get(key, m[0])
+
+
+def parse_bytes(raw):
     if raw.startswith((bytes.fromhex("fffe"), bytes.fromhex("feff"))):
         s = raw.decode("utf-16")
     else:
@@ -186,7 +226,7 @@ def parse(path):
         t = "\n".join(x.strip() for x in lines[i + 1 :])
         if "-->" in t:
             raise ValueError(tr("第 {n} 段疑似缺少分隔空行。", n=n))
-        t = html.unescape(re.sub(r"<(?:/?[A-Za-z][^>]*|\d{2}:[^>]+)>|\{\\[^}]*\}", "", t)).strip()
+        t = re.sub(r"&(?:[a-zA-Z]\w*|#[0-9]+|#[xX][a-fA-F0-9]+);", _entity, MARKUP.sub("", t)).strip()
         if not t:
             continue
         out.append(Cue(a, b, t, narration(t)))
@@ -219,12 +259,20 @@ def srt(rows):
     )
 
 
+def speech_error(cue, i):
+    if not cue.spoken.strip():
+        return tr("第 {i} 句缺少文字。", i=i)
+    if cue.duration < 100:
+        return tr("第 {i} 句的时间不足 0.1 秒。", i=i)
+    if len(cue.spoken) > 400:
+        return tr("第 {i} 句超过 400 字，请拆成多条字幕。", i=i)
+    return ""
+
+
 def validate_for_speech(rows, duration, indices=None):
     validate(rows, duration, indices)
     for i, cue in enumerate(rows, 1):
         if indices is not None and i - 1 not in indices:
             continue
-        if cue.duration < 100:
-            raise ValueError(tr("第 {i} 句的时间不足 0.1 秒。", i=i))
-        if len(cue.spoken) > 400:
-            raise ValueError(tr("第 {i} 句超过 400 字，请拆成多条字幕。", i=i))
+        if error := speech_error(cue, i):
+            raise ValueError(error)

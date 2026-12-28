@@ -3,12 +3,13 @@
 import csv
 import os
 import tempfile
+from contextlib import nullcontext
 from dataclasses import dataclass
 from pathlib import Path
 
 from . import audio, media
 from .i18n import STATUS, tr
-from .library import cache_file, existing, voicefile, voices
+from .library import cache_file, checked_voice_id, existing, voicefile, voices
 from .models import model_name, model_path, ready
 from .paths import BUNDLED, PREV, output_folder
 from .subtitles import Cue, stamp, validate_for_speech
@@ -171,6 +172,27 @@ def publish(tmp, folder, stem, report):
     raise RuntimeError(tr("输出目录中的同名文件太多，请更换目录。"))
 
 
+def render_folder(job):
+    opt = job["options"]
+    folder = (
+        output_folder(opt["folder"]) if job["action"] == "full" else PREV / checked_voice_id(opt["voice"])
+    )
+    folder.mkdir(parents=True, exist_ok=True)
+    if not os.access(folder, os.W_OK):
+        raise ValueError(tr("目录没有写权限，请更换输出目录。"))
+    return folder
+
+
+def _workspace(job, folder):
+    if "workspace" not in job:
+        return tempfile.TemporaryDirectory(prefix=".vds-", dir=folder)
+    # GUI jobs use an empty, same-volume directory owned and cleaned up by TaskRunner.
+    path = Path(job["workspace"]).resolve()
+    if path.parent != folder.resolve() or not path.name.startswith(".vds-") or any(path.iterdir()):
+        raise ValueError(tr("任务状态异常。"))
+    return nullcontext(path)
+
+
 def work(job, abort, synth=None, emit=lambda *args, **kw: None):
     def status(text, pct=-1):
         emit("status", text=text, pct=pct)
@@ -185,15 +207,12 @@ def work(job, abort, synth=None, emit=lambda *args, **kw: None):
     if not voice:
         raise ValueError(tr("没有找到音色，请重新添加。"))
     model_name(opt["size"])  # Validate size before building any cache paths.
-    folder = output_folder(opt["folder"]) if action == "full" else PREV / voice["id"]
-    folder.mkdir(parents=True, exist_ok=True)
-    if not os.access(folder, os.W_OK):
-        raise ValueError(tr("目录没有写权限，请更换输出目录。"))
+    folder = render_folder(job)
     script = job.get("script_id", str(source))
     paths = {i: cache_file(voice, opt, rows[i], script, i, action == "redo") for i in span.indices}
     next(iter(paths.values())).parent.mkdir(parents=True, exist_ok=True)
     synthesize(rows, paths, voice, opt, action == "redo", synth, emit, abort, status)
-    with tempfile.TemporaryDirectory(prefix=".vds-", dir=folder) as wd:
+    with _workspace(job, folder) as wd:
         tmp = Path(wd)
         aligned, report = align(rows, paths, span, tmp, abort, emit, status)
         abort()

@@ -14,6 +14,7 @@ from ..models import model_path, ready
 from ..paths import BUNDLED, ROOT, SETTINGS, WINDOWS, load_settings, output_folder, write_json
 from ..project import Project, open_files
 from ..resources import download_prompt, plan
+from ..subtitles import speech_error
 from .dialogs import Settings, VoiceDialog, choose_episode, msg
 from .layout import MODES, build_layout
 from .player import Listen
@@ -126,13 +127,21 @@ class Window(QMainWindow, Listen):
     def restore(self, load_previous=True):
         paths = [Path(self.opt[k]) for k in ("video", "subs") if load_previous and self.opt[k]]
         # An incomplete saved pair must not become a deliberately selected subtitle-only project.
-        missing = next((path for path in paths if not path.is_file()), None)
-        if paths and not missing:
+        error = ""
+        for path in paths:
+            try:
+                if not path.is_file():
+                    error = tr("上次的素材缺失，请重新导入。找不到 {name}", name=path.name)
+                    break
+            except OSError as exc:
+                error = tr("上次的素材不可访问，请重新导入。{error}", error=exc)
+                break
+        if paths and not error:
             self.import_paths(paths, True)
         self.update_controls()
         self.idle_text()
-        if missing:
-            self.status(tr("上次的素材缺失，请重新导入。找不到 {name}", name=missing.name))
+        if error:
+            self.status(error)
 
     def save(self):
         if self.project.video or self.project.subtitle:
@@ -348,7 +357,7 @@ class Window(QMainWindow, Listen):
     def refresh_cue(self, i):
         c = self.project.rows[i]
         v = next((v for v in self.profile if v["id"] == self.opt["voice"]), None)
-        if c.duration < 100 or not c.spoken.strip():
+        if speech_error(c, i + 1):
             status = "invalid"
         elif self.project.info and c.end > self.project.info["ms"]:
             status = "outside"
@@ -363,12 +372,12 @@ class Window(QMainWindow, Listen):
     def seek_to(self, i, *args):
         if not self.project.video:
             return
+        self.view.media.pause()
         if (
             self.last == "preview"
             and not self.view.offset <= self.project.rows[i].start < self.view.offset + self.view.length
         ):
             self.display("original")
-        self.view.media.pause()
         self.view.seek(self.project.rows[i].start)
 
     def flush_edits(self):

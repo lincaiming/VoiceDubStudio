@@ -8,7 +8,7 @@ from .library import cache_file, existing
 from .media import probe
 from .paths import AUDIO, CAPTIONS, HOME, VIDEO, digest, read_json, write_json
 from .pipeline import checked_span, select_span
-from .subtitles import Cue, narration, parse
+from .subtitles import Cue, narration, parse_bytes
 
 
 @dataclass
@@ -61,8 +61,8 @@ class Project:
         )
 
 
-def editsfile(path):
-    return HOME / "edits" / (digest(str(path.resolve()).encode() + b"\0" + path.read_bytes()) + ".json")
+def editsfile(path, raw):
+    return HOME / "edits" / (digest(str(path.resolve()).encode() + b"\0" + raw) + ".json")
 
 
 def open_files(paths, previous, restoring=False, choose_pair=None):
@@ -91,22 +91,23 @@ def open_files(paths, previous, restoring=False, choose_pair=None):
                 previous = Project()
     if video and not sub and not previous.video and previous.subtitle:
         sub = previous.subtitle
-    elif video and not sub and video != previous.video and not restoring:
+    elif video and not sub and not restoring and (video != previous.video or not previous.subtitle):
         sub = next(
             (
                 video.with_suffix(ext)
                 for ext in (".srt", ".vtt", ".SRT", ".VTT")
                 if video.with_suffix(ext).is_file()
             ),
-            previous.subtitle if not previous.video else None,
+            None,
         )
     else:
         sub = sub or previous.subtitle
     video = video or previous.video
     project = Project(video, sub, probe(video) if video else None)
     if sub:
-        project.rows = parse(sub)
-        project.edits = editsfile(sub)
+        raw = sub.read_bytes()
+        project.rows = parse_bytes(raw)
+        project.edits = editsfile(sub, raw)
         edits = read_json(project.edits, {})
         if isinstance(edits, dict):
             for i, row in enumerate(project.rows):

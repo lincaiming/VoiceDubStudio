@@ -55,14 +55,14 @@ class Recording:
             frames = np.frombuffer(data[:size], dtype="<i2").reshape(-1, FRAME).astype(np.float32)
             self.levels.append(np.sqrt(np.mean(frames * frames, axis=1)))
 
-    def finish(self):
+    def finish(self, auto=True):
         if self.tail:
             # Pad the analysis frame only. Playback and export retain the exact original length.
             y = np.frombuffer(self.tail, dtype="<i2").astype(np.float32)
             self.levels.append(np.array([np.sqrt(np.mean(y * y))]))
         levels = np.concatenate(self.levels) if self.levels else np.empty(0)
         self.levels.clear()
-        return levels, suggest(levels)
+        return levels, suggest(levels) if auto else (0, len(levels))
 
     def read(self, a, b):
         self.file.seek(a * FRAME * 2)

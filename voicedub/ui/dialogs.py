@@ -91,6 +91,10 @@ class VoiceDialog(QDialog):
         self.add = button("添加音色", "plus", "mint")
         self.add.clicked.connect(self.new)
         left.addWidget(self.list)
+        self.warning = label("", "small")
+        self.warning.setWordWrap(True)
+        self.warning.setFixedWidth(155)
+        left.addWidget(self.warning)
         left.addWidget(self.add)
         columns.addLayout(left)
         right = box(vertical=True, spacing=9)
@@ -125,7 +129,11 @@ class VoiceDialog(QDialog):
         self.refresh()
 
     def refresh(self):
-        self.items = voices()
+        invalid = []
+        self.items = voices(invalid)
+        self.warning.setVisible(bool(invalid))
+        self.warning.setText(tr("已跳过 {n} 个损坏的音色，原文件已保留。", n=len(invalid)))
+        self.warning.setToolTip("\n".join(invalid))
         self.list.blockSignals(True)
         self.list.clear()
         for v in self.items:

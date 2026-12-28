@@ -158,6 +158,18 @@ class StudioTests(unittest.TestCase):
             "共 ２０２６ 年": "共二零二六年",
             "至少 １１００ 人": "至少一千一百人",
             "范围3-5米": "范围三到五米",
+            "温度5°C-10°C": "温度五摄氏度到十摄氏度",
+            "高度2m-5m": "高度两米到五米",
+            "成绩提高了 5%-10%": "成绩提高了百分之五到百分之十",
+            "共10-20%": "共百分之十到百分之二十",
+            "约2.5％～5％": "约百分之二点五到百分之五",
+            "电话400-888-8888": "电话四零零，八八八，八八八八",
+            "客服 800-123-4567": "客服八零零，一二三，四五六七",
+            "订单编号123-456-789": "订单编号一二三杠四五六杠七八九",
+            "日期是2026-12-29 12:30:00": "日期是二零二六年十二月二十九日十二点三十分",
+            "时间08:05:02": "时间八点零五分零二秒",
+            "时间08:00": "时间八点整",
+            "共降了-10%": "共降了负百分之十",
         }
         sub = c.HOME / "numbers.srt"
         for text, spoken in cases.items():
@@ -165,6 +177,18 @@ class StudioTests(unittest.TestCase):
                 sub.write_text(f"1\n00:00:00,100 --> 00:00:01,500\n{text}\n", encoding="utf-8")
                 cue = subtitles.parse(sub)[0]
                 self.assertEqual((cue.text, cue.spoken), (text, spoken))
+
+    def test_literal_subtitle_text_and_supported_markup(self):
+        for raw, expected in (
+            ("判断 a<b 且 c>d。声明 vector<int>，输入 <name>。", None),
+            ("访问 https://x.test?a=2&copy=1 和 x &notin y", None),
+            ("&notAName; &amp; &#x4e2d; &#25991;", "&notAName; & 中 文"),
+            ("<i>文字</i> &lt;b&gt; <font color='red'>测试</font>", "文字 <b> 测试"),
+            ("<v 小王><c.green>说</c><00:00:00.200>话</v>", "说话"),
+        ):
+            with self.subTest(raw=raw):
+                data = f"1\n00:00:00,000 --> 00:00:01,000\n{raw}\n".encode()
+                self.assertEqual(subtitles.parse_bytes(data)[0].text, expected or raw)
 
     def test_invalid_timing(self):
         with self.assertRaises(ValueError):
@@ -186,6 +210,43 @@ class StudioTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             library.save_voice(c.HOME / "sample.wav", "新名字", "")
         self.assertEqual(self.v["duration"], 4.0)
+
+    def test_invalid_voice_is_isolated(self):
+        with tempfile.TemporaryDirectory() as directory, patch.object(library, "REFDIR", Path(directory)):
+            voice = library.save_voice(c.HOME / "sample.wav", "可用", "正常")
+            bad = library.save_voice(c.HOME / "sample.wav", "异常", "测试")
+            wav = library.voicefile(bad)
+            for change in (
+                dict(duration="4.00"),
+                dict(duration=-1),
+                dict(name=3),
+                dict(text=None),
+                dict(signature=[]),
+                dict(duration=4.5),
+            ):
+                c.write_json(wav.parent / "info.json", bad | change)
+                invalid = []
+                self.assertEqual(library.voices(invalid), [voice])
+                self.assertEqual(invalid, [bad["id"]])
+            c.write_json(wav.parent / "info.json", bad)
+            wav.write_bytes(wav.read_bytes()[:100])
+            self.assertEqual(library.voices(), [voice])
+
+    def test_output_excludes_engine_installations(self):
+        from voicedub.engine import engine_dir
+
+        base = c.HOME / "custom"
+        target = engine_dir("cpu", base)
+        for path in (
+            target,
+            target / "output",
+            base / (".vds-install-" + target.name),
+            base / ".vds-downloads",
+            base / "cuda-123456789abc",
+        ):
+            with self.subTest(path=path), self.assertRaises(ValueError):
+                c.output_folder(path)
+        self.assertEqual(c.output_folder(base / "output"), base / "output")
 
     def test_cache_identity(self):
         key = library.cache_file(self.v, self.opt, self.rows[0])
@@ -886,6 +947,49 @@ class StudioTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "Line 1"):
             subtitles.validate([subtitles.Cue(0, 0, "设置", "设置")])
         self.assertEqual(subtitles.narration("长度是 2 米。"), "长度是两米。")
+
+    def test_worker_kill_removes_only_this_jobs_workspace(self):
+        from PyQt6.QtCore import QEventLoop, QTimer
+
+        from studio import app_create
+        from voicedub.ui.runner import TaskRunner
+
+        app = app_create()
+        worker = TaskRunner(app)
+        # Hold the worker open long enough to kill it after it writes the first fitted clip.
+        self.job["action"] = "preview"
+        self.job["rows"] = [
+            asdict(subtitles.Cue(i * 120, i * 120 + 120, "测试", "测试")) for i in range(20)
+        ]
+        cue = subtitles.Cue(**self.job["rows"][0])
+        cached = library.cache_file(self.v, self.opt, cue)
+        cached.parent.mkdir(exist_ok=True, parents=True)
+        r.write_clip(cached, *self.tone.generate([cue])[0])
+        folder = c.PREV / self.v["id"]
+        other = folder / ".vds-not-this-job"
+        other.mkdir(parents=True)
+        (other / "0.wav").write_bytes(b"keep")
+        loop = QEventLoop()
+        interrupted = []
+
+        def stop(index, state, speed):
+            if index == 0 and speed and not interrupted:
+                interrupted.extend(p for p in folder.glob(".vds-*") if p != other)
+                worker.cancel()
+                worker.process.kill()
+
+        worker.cue.connect(stop)
+        worker.cancelled.connect(loop.quit)
+        worker.completed.connect(loop.quit)
+        worker.failed.connect(loop.quit)
+        QTimer.singleShot(25000, loop.quit)
+        worker.start(["preview"], self.opt, self.job)
+        loop.exec()
+        self.assertFalse(worker.busy)
+        self.assertEqual(len(interrupted), 1)
+        self.assertFalse(interrupted[0].exists())
+        self.assertEqual((other / "0.wav").read_bytes(), b"keep")
+        self.assertTrue(library.existing(cached))
 
     def test_worker_error_language_and_cleanup(self):
         from PyQt6.QtCore import QEventLoop, QTimer

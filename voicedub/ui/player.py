@@ -77,6 +77,7 @@ class Player(QWidget):
         self.source = None
         self.offset = 0
         self.length = 0
+        self.pending_seek = None
         self.media = QMediaPlayer(self)
         self.output = QAudioOutput(self)
         self.media.setAudioOutput(self.output)
@@ -85,6 +86,8 @@ class Player(QWidget):
         self.media.setVideoSink(self.sink)
         self.media.setLoops(1)
         self.media.positionChanged.connect(self.pos)
+        self.media.mediaStatusChanged.connect(self.apply_seek)
+        self.media.seekableChanged.connect(self.apply_seek)
         self.media.playbackStateChanged.connect(self.changed)
         self.media.errorOccurred.connect(
             lambda *_: self.failed.emit(tr("预览播放器无法解码此文件，可尝试转为 H.264 MP4。"))
@@ -104,16 +107,20 @@ class Player(QWidget):
         layout.addLayout(row(self.play, (self.slider, 1), self.clock))
 
     def set_source(self, path, ms=0, offset=0):
+        self.pending_seek = None
+        self.source = None
         self.media.stop()
+        # The same URL may now point to a replacement file.
+        self.media.setSource(QUrl())
         self.video.image = QImage()
         self.video.update()
         self.source = path
         self.offset = offset
         self.length = ms
-        self.media.setSource(QUrl.fromLocalFile(str(path)) if path else QUrl())
         self.slider.setRange(0, ms)
         self.pos(0)
         if path:
+            self.media.setSource(QUrl.fromLocalFile(str(path)))
             try:
                 img = run(
                     [
@@ -153,7 +160,7 @@ class Player(QWidget):
         if not self.slider.isSliderDown():
             self.slider.setValue(ms)
         self.clock.setText(stamp(ms, True) + "  /  " + stamp(self.length + 500, True))
-        if self.media.isPlaying():
+        if self.source and self.media.isPlaying():
             self.tick.emit(ms + self.offset)
 
     def changed(self, state):
@@ -169,7 +176,16 @@ class Player(QWidget):
             self.media.play()
 
     def seek(self, ms):
-        self.media.setPosition(max(0, ms - self.offset))
+        self.pending_seek = max(0, ms - self.offset)
+        self.apply_seek()
+
+    def apply_seek(self):
+        if self.pending_seek is None or not self.media.isSeekable():
+            return
+        if self.media.mediaStatus() == QMediaPlayer.MediaStatus.LoadingMedia:
+            return
+        target, self.pending_seek = self.pending_seek, None
+        self.media.setPosition(target)
 
 
 class Listen:

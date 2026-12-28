@@ -3,6 +3,7 @@
 import hashlib
 import json
 import os
+import re
 import subprocess
 import uuid
 from pathlib import Path
@@ -81,6 +82,9 @@ def output_folder(path):
     folder = Path(path).expanduser().resolve()
     if any(folder.is_relative_to(root.resolve()) for root in (CACHE, PREV, REFDIR)):
         raise ValueError(tr("成片不能保存到缓存、试听或音色目录，请选择其他目录。"))
+    for part in folder.parts:
+        if re.fullmatch(r"(?:cpu|cuda)-[a-f0-9]{12}|\.vds-install-.*|\.vds-downloads", part, re.I):
+            raise ValueError(tr("请选择引擎安装和下载目录以外的成片目录。"))
     return folder
 
 

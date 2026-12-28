@@ -1,12 +1,14 @@
 """One cancellable worker at a time. Persist private inputs only for the offline step."""
 
 import json
+import tempfile
 import uuid
 
 from PyQt6.QtCore import QObject, QProcess, QProcessEnvironment, QTimer, pyqtSignal
 
 from ..i18n import language, tr
 from ..paths import HOME, ROOT, WINDOWS, worker_exe, write_json
+from ..pipeline import render_folder
 
 
 class TaskRunner(QObject):
@@ -22,6 +24,7 @@ class TaskRunner(QObject):
         self.process = None
         self.stopping = False
         self.jobfile = None
+        self.workspace = None
 
     @property
     def busy(self):
@@ -62,8 +65,13 @@ class TaskRunner(QObject):
             self.progress.emit(tr("正在准备本地合成…"), -1)
             self.jobfile = HOME / "jobs" / (uuid.uuid4().hex + ".json")
             try:
+                if self.job:
+                    # The parent survives a forced kill and only cleans the directory it created.
+                    self.workspace = tempfile.TemporaryDirectory(prefix=".vds-", dir=render_folder(self.job))
+                    self.job = self.job | {"workspace": self.workspace.name}
                 write_json(self.jobfile, self.job)
-            except OSError as exc:
+            except (OSError, ValueError, RuntimeError) as exc:
+                self._cleanup_workspace()
                 self.jobfile = None
                 self.job = None
                 self.failed.emit(str(exc))
@@ -130,6 +138,14 @@ class TaskRunner(QObject):
             proc.kill() if WINDOWS else proc.terminate()
         QTimer.singleShot(8000, lambda: proc.kill() if self.process is proc and self.stopping else None)
 
+    def _cleanup_workspace(self):
+        if self.workspace:
+            try:
+                self.workspace.cleanup()
+            except OSError as exc:
+                self.error = str(exc)
+            self.workspace = None
+
     def _finish(self, rc, *args):
         if not self.process:
             return
@@ -137,6 +153,7 @@ class TaskRunner(QObject):
         self._stderr()
         self.process.deleteLater()
         self.process = None
+        self._cleanup_workspace()
         if self.jobfile:
             for file in (self.jobfile, self.jobfile.with_suffix(".cancel")):
                 try:
@@ -144,7 +161,7 @@ class TaskRunner(QObject):
                 except OSError as exc:
                     self.error = str(exc)
             self.jobfile = None
-        if self.stopping:
+        if self.stopping and not self.error:
             self.cancelled.emit()
         elif rc or self.error or not self.reply:
             self.failed.emit(

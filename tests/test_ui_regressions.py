@@ -23,7 +23,7 @@ class UIRegressions(unittest.TestCase):
         self.root = Path(folder.name)
         self.options = DEFAULTS | dict(models=str(self.root / "models"), engines=str(self.root / "engines"))
 
-    def window(self):
+    def window(self, real_media=False):
         from voicedub.ui import window
 
         self.enterContext(patch.object(window, "SETTINGS", self.root / "settings.json"))
@@ -32,11 +32,125 @@ class UIRegressions(unittest.TestCase):
         self.enterContext(patch.object(window, "voices", return_value=[]))
         self.enterContext(patch("voicedub.ui.player.QAudioOutput", return_value=None))
         self.enterContext(patch("voicedub.project.HOME", self.root))
-        self.enterContext(patch("voicedub.project.probe", return_value={"ms": 5000}))
-        self.enterContext(patch.object(window.Window, "display"))
+        if not real_media:
+            self.enterContext(patch("voicedub.project.probe", return_value={"ms": 5000}))
+            self.enterContext(patch.object(window.Window, "display"))
         win = window.Window()
         self.addCleanup(win.close)
         return win
+
+    def test_inaccessible_previous_video_keeps_window_usable(self):
+        from voicedub.paths import read_json
+
+        video = self.root / "private.mp4"
+        self.options.update(video=str(video))
+        is_file = Path.is_file
+
+        def denied(path):
+            if path == video:
+                raise PermissionError(str(video))
+            return is_file(path)
+
+        with patch.object(Path, "is_file", denied):
+            win = self.window()
+        self.assertIsNone(win.project.video)
+        self.assertIn(video.name, win.state.full)
+        win.save()
+        self.assertEqual(read_json(self.root / "settings.json")["video"], str(video))
+
+    def test_reimport_finds_new_subtitle_without_replacing_explicit_choice(self):
+        win = self.window()
+        video = self.root / "ep.mp4"
+        video.touch()
+        win.import_paths([video])
+        self.assertIsNone(win.project.subtitle)
+        sub = video.with_suffix(".srt")
+        sub.write_text("1\n00:00:00,000 --> 00:00:01,000\nTest", encoding="utf-8")
+        win.import_paths([video])
+        self.assertEqual(win.project.subtitle, sub)
+        custom = self.root / "custom.srt"
+        custom.write_bytes(sub.read_bytes())
+        win.import_paths([video, custom])
+        win.import_paths([video])
+        self.assertEqual(win.project.subtitle, custom)
+
+    def test_script_id_uses_the_parsed_bytes(self):
+        from voicedub.paths import digest
+
+        win = self.window()
+        sub = self.root / "ep.srt"
+        original = b"1\n00:00:00,000 --> 00:00:01,000\nOriginal"
+        with patch.object(Path, "read_bytes", side_effect=[original, original + b" updated"]):
+            win.import_paths([sub])
+        self.assertEqual(win.project.rows[0].text, "Original")
+        self.assertEqual(win.project.script_id, digest(str(sub.resolve()).encode() + b"\0" + original))
+
+    def test_long_script_flag_matches_job_validation(self):
+        (self.root / "edits").mkdir()
+        win = self.window()
+        video = self.root / "ep.mp4"
+        video.touch()
+        sub = video.with_suffix(".srt")
+        sub.write_text("1\n00:00:00,000 --> 00:00:01,000\nTest", encoding="utf-8")
+        win.import_paths([video])
+        win.timeline.words.setPlainText("x" * 401)
+        self.assertEqual(win.timeline.states[0][0], "invalid")
+        win.timeline.filter.setChecked(True)
+        self.assertEqual(win.timeline.current, 0)
+        with self.assertRaisesRegex(ValueError, "400"):
+            win.project.job("line", win.opt, 0)
+        win.timeline.words.setPlainText("x" * 400)
+        self.assertEqual(win.timeline.states[0][0], "updated")
+        win.project.job("line", win.opt, 0)
+
+    def video(self, name, seconds):
+        from voicedub.media import run
+
+        video = self.root / name
+        color = f"color=s=240x160:r=25:d={seconds}"
+        run(["ffmpeg", "-v", "error", "-f", "lavfi", "-i", color, "-c:v", "libx264", video])
+        return video
+
+    def wait_for(self, condition):
+        from PyQt6.QtCore import QEventLoop, QTimer
+
+        loop = QEventLoop()
+        poll = QTimer(loop)
+        poll.timeout.connect(lambda: loop.quit() if condition() else None)
+        poll.start(20)
+        QTimer.singleShot(5000, loop.quit)
+        loop.exec()
+        self.assertTrue(condition())
+
+    @unittest.skipIf(os.name == "nt", "Replacing an open file is not supported by Windows")
+    def test_same_url_reload_uses_replaced_file(self):
+        win = self.window(real_media=True)
+        original = self.video("episode.mp4", 2)
+        replacement = self.video("replacement.mp4", 4)
+        win.import_paths([original])
+        self.wait_for(lambda: win.view.media.duration() == 2000)
+        replacement.replace(original)
+        win.import_paths([original])
+        self.wait_for(lambda: win.view.media.duration() == 4000)
+
+    def test_seek_from_playing_preview_to_later_line(self):
+        win = self.window(real_media=True)
+        video = self.video("episode.mp4", 20)
+        preview = self.video("preview.mp4", 15)
+        sub = video.with_suffix(".srt")
+        sub.write_text(
+            "1\n00:00:00,000 --> 00:00:01,000\nFirst\n\n2\n00:00:17,000 --> 00:00:18,000\nLast",
+            encoding="utf-8",
+        )
+        win.import_paths([video])
+        win.ports = {"preview": (preview, 15000, 0)}
+        win.display("preview", True)
+        self.wait_for(lambda: win.view.media.position() > 0)
+        win.timeline.table.setCurrentCell(1, 2)
+        win.seek_to(1)
+        self.wait_for(lambda: win.view.media.position() == 17000)
+        self.assertEqual(win.timeline.current, 1)
+        self.assertEqual(win.view.source, video)
 
     def test_missing_previous_video_does_not_supply_next_subtitles(self):
         old = self.root / "old.srt"

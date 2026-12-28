@@ -154,7 +154,7 @@ class ClipEditor(QWidget, Listen):
 
     def analyze(self):
         try:
-            levels, self.suggestion = self.recording.finish()
+            levels, self.suggestion = self.recording.finish(auto=self.editable)
         except (ValueError, OSError) as exc:
             self.clear()
             self.info.setText(str(exc))
@@ -162,7 +162,7 @@ class ClipEditor(QWidget, Listen):
         self.wave.load(levels, self.editable)
         self.period.setVisible(self.editable)
         self.auto.setVisible(self.editable)
-        self.select(*(self.suggestion if self.editable else (0, len(levels))))
+        self.select(*self.suggestion)
 
     def move_start(self, val):
         a = round(val * 100)

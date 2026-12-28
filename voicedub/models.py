@@ -17,6 +17,8 @@ MODEL_JSON = (
     "tokenizer_config.json",
     "vocab.json",
 )
+WEIGHTS = ("model.safetensors", "speech_tokenizer/model.safetensors")
+MODEL_FILES = (*MODEL_JSON, "merges.txt", *WEIGHTS)
 
 
 def model_name(size):
@@ -34,34 +36,33 @@ def model_path(root, size):
     return base / name
 
 
-def ready(folder):
+def _valid(path):
     import json
 
     try:
-        if not all(isinstance(read_json(folder / name), dict) for name in MODEL_JSON):
-            return False
-        for part in (folder, folder / "speech_tokenizer"):
-            with (part / "model.safetensors").open("rb") as fp:
-                size = int.from_bytes(fp.read(8), "little")
-                if not 16 <= size < 32_000_000:
-                    return False
-                fields = json.loads(fp.read(size))
-                end = max(v["data_offsets"][1] for k, v in fields.items() if k != "__metadata__")
-                if (part / "model.safetensors").stat().st_size != 8 + size + end:
-                    return False
-        merges = folder / "merges.txt"
-        return merges.is_file() and merges.stat().st_size > 1
+        if path.suffix == ".json":
+            return isinstance(read_json(path), dict)
+        if path.name == "merges.txt":
+            return path.is_file() and path.stat().st_size > 1
+        with path.open("rb") as fp:
+            size = int.from_bytes(fp.read(8), "little")
+            if not 16 <= size < 32_000_000:
+                return False
+            fields = json.loads(fp.read(size))
+            end = max(v["data_offsets"][1] for k, v in fields.items() if k != "__metadata__")
+            return path.stat().st_size == 8 + size + end
     except (ValueError, KeyError, IndexError, TypeError, OSError, AttributeError):
         return False
 
 
+def ready(folder):
+    return all(_valid(folder / name) for name in MODEL_FILES)
+
+
 def model_space(folder, size):
     needed = MODEL_GB[size] * 1.1 * 10**9
-    already = sum(
-        p.stat().st_size
-        for p in (folder / "model.safetensors", folder / "speech_tokenizer" / "model.safetensors")
-        if p.is_file()
-    )
+    # Replacement weights must fit alongside the damaged copies until verified.
+    already = sum((folder / name).stat().st_size for name in WEIGHTS if _valid(folder / name))
     return max(0, needed - already)
 
 
@@ -90,20 +91,20 @@ def ensure_model(root, size, source, notify):
         options = {"max_workers": 3}
     else:
         raise ValueError(tr("未知模型来源。"))
-    snapshot_download(repo, local_dir=str(folder), **options)
-    # SDK metadata can mark damaged local JSON as up-to-date. Refresh just those files separately.
-    broken = [
-        name
-        for name in MODEL_JSON
-        if (folder / name).is_file() and not isinstance(read_json(folder / name), dict)
-    ]
+    if not all((folder / name).is_file() for name in MODEL_FILES):
+        snapshot_download(repo, local_dir=str(folder), **options)
+    # SDK metadata can mark damaged local files as up-to-date. Fetch clean copies separately.
+    broken = [name for name in MODEL_FILES if not _valid(folder / name)]
     if broken:
         with TemporaryDirectory(dir=folder) as tmp:
             snapshot_download(repo, local_dir=tmp, allow_patterns=broken, **options)
             for name in broken:
                 replacement = Path(tmp) / name
-                if isinstance(read_json(replacement), dict):
-                    replacement.replace(folder / name)
+                if not _valid(replacement):
+                    raise RuntimeError(tr("模型下载未完成，请重试或切换模型来源。"))
+                target = folder / name
+                target.parent.mkdir(parents=True, exist_ok=True)
+                replacement.replace(target)
     if not ready(folder):
         raise RuntimeError(tr("模型下载未完成，请重试或切换模型来源。"))
     return folder

@@ -43,18 +43,9 @@ def _rate(value):
     return Fraction(value) if value and value != "0/0" else 0
 
 
-def _video_end(path, video, container, fps):
-    """Return the last picture's end timestamp before subtracting the container origin."""
-    if video.get("duration", "N/A") != "N/A":
-        return float(video.get("start_time", 0)) + float(video["duration"])
-    # FFmpeg writes the end timestamp in Matroska's per-stream DURATION tag.
-    try:
-        h, m, s = video["tags"]["DURATION"].split(":")
-        return int(h) * 3600 + int(m) * 60 + float(s)
-    except (KeyError, ValueError):
-        pass
-    # The container duration may include a longer audio track. Inspect the last video packets only.
-    start = max(0, float(container.get("duration", 0)) - 10)
+def _packet_times(path, start=None, count=8192):
+    # FFprobe 7.0.2 can return no packets for an open-ended "<start>%" interval.
+    interval = [] if start is None else ["-read_intervals", f"{start:.6f}%+#{count}"]
     packets = run(
         [
             "ffprobe",
@@ -62,23 +53,44 @@ def _video_end(path, video, container, fps):
             "error",
             "-select_streams",
             "V:0",
-            "-read_intervals",
-            f"{start}%",
+            *interval,
             "-show_entries",
-            "packet=pts_time,duration_time",
+            "packet=pts_time,duration_time,flags",
             "-of",
             "csv=p=0",
             Path(path).resolve(),
         ],
         timeout=15,
     )
-    end = 0
     for line in packets.splitlines():
-        parts = line.split(b",", 2)
-        if len(parts) >= 2 and parts[0] != b"N/A":
-            length = float(parts[1]) if parts[1] != b"N/A" else 1 / (fps or 25)
-            end = max(end, float(parts[0]) + length)
-    return end
+        parts = line.split(b",", 3)
+        if len(parts) >= 3 and parts[0] != b"N/A" and b"D" not in parts[2]:
+            yield float(parts[0]), float(parts[1]) if parts[1] != b"N/A" else 0
+
+
+def _video_end(path, video, container, fps):
+    """Check presentation timestamps: stream.duration can omit a long final VFR hold."""
+    origin = float(container.get("start_time", 0))
+    end = 0
+    if video.get("duration", "N/A") != "N/A":
+        end = float(video.get("start_time", origin)) + float(video["duration"])
+    else:
+        # FFmpeg writes the end timestamp in Matroska's per-stream DURATION tag.
+        try:
+            h, m, s = video["tags"]["DURATION"].split(":")
+            end = int(h) * 3600 + int(m) * 60 + float(s)
+        except (KeyError, ValueError):
+            pass
+    # Seek close to the end instead of scanning a long movie. Audio may outlast the video.
+    hint = end or origin + float(container.get("duration", 0))
+    start = max(origin, hint - 2) if hint > origin else None
+    last = max(_packet_times(path, start), default=None)
+    if last is None and not end and start is not None:
+        last = max(_packet_times(path), default=None)
+    if last is None:
+        return end
+    pts, length = last
+    return max(end, pts + (length or 1 / (fps or 25)))
 
 
 def probe(path):
@@ -124,6 +136,7 @@ def probe(path):
     audio_start = round((float(audio.get("start_time", origin)) - origin) * 1000)
     return dict(
         ms=ms,
+        origin=origin,
         video_start=start,
         w=w,
         h=h,
@@ -253,7 +266,18 @@ def video_export(src, dst, rows, mixpath, mode, info, start, ms, preview, progre
         "-nostats",
     ]
     if start:
-        cmd += ["-ss", f"{start / 1000:.3f}"]
+        # A keyframe's DTS can precede a long hold even though its picture belongs after the cut.
+        # Seek back until the decoder includes the picture visible at the preview start.
+        target = start / 1000
+        preroll = 1
+        while target > preroll:
+            seek = target - preroll
+            first = next(_packet_times(src, seek + info["origin"], 1), None)
+            if first and first[0] <= target + info["origin"]:
+                cmd += ["-ss", f"{seek:.3f}", "-noaccurate_seek"]
+                break
+            preroll *= 2
+        cmd += ["-itsoffset", f"{-min(target, preroll):.3f}"]
     cmd += ["-i", str(src.resolve()), "-i", str(mixpath.resolve())]
     if mode == "soft":
         # Use SRT for timestamps only. Break literal ASS escapes such as \N with invisible resets.
@@ -277,7 +301,7 @@ def video_export(src, dst, rows, mixpath, mode, info, start, ms, preview, progre
         cmd += ["-c:v", "copy"]
     else:
         filters = ["pad=ceil(iw/2)*2:ceil(ih/2)*2"]
-        if mode == "burn" or info["video_start"] > start:
+        if start or mode == "burn" or info["video_start"] > start:
             # Fill holds before drawing text so cues inside a VFR gap have frames to render on.
             filters.append(f"fps={info['render_rate']}:start_time=0")
         if mode == "burn":

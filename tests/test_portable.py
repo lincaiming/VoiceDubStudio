@@ -80,6 +80,75 @@ class PortableTests(unittest.TestCase):
                 partial.write_bytes(data)
                 plan = w.disk_plan("cpu", self.temp)
                 self.assertEqual(plan[3:], (missing, required - (9 - missing)))
+            partial.unlink()
+            paths[0].write_bytes(b"123456780")
+            self.assertEqual(w.disk_plan("cpu", self.temp)[3:], (9, required))
+
+    def test_unavailable_download_drive(self):
+        from voicedub import resources
+
+        options = dict(models=str(self.temp), size="0.6B")
+        with patch.object(Path, "exists", return_value=False), self.assertRaises(ValueError):
+            resources.download_prompt(options, ("download",))
+
+    def test_damaged_engine_preserved_during_repair(self):
+        w = self.engine
+        with zipfile.ZipFile(self.dest, "w") as z:
+            z.writestr("torch/__init__.py", "engine")
+        data = self.dest.read_bytes()
+        item = (len(data), hashlib.sha256(data).hexdigest(), self.source)
+        with (
+            patch.dict(os.environ, VDS_ENGINES=str(self.temp)),
+            patch.object(w, "specs", return_value=[item]),
+            patch("shutil.disk_usage", return_value=SimpleNamespace(free=10**10)),
+            patch.object(w, "check_imports") as check,
+        ):
+            root = w.engine_dir("cpu")
+            root.mkdir()
+            (root / ".vds-install").touch()
+            (root / ".ready").touch()
+            video = root / "original.mp4"
+            video.write_bytes(b"original")
+            with patch.object(w, "fetch", side_effect=RuntimeError), self.assertRaises(RuntimeError):
+                w.prepare("cpu", lambda *args: None)
+            self.assertEqual(video.read_bytes(), b"original")
+            _, _, files, _, _ = w.disk_plan("cpu")
+            files[0].write_bytes(data)
+            check.side_effect = RuntimeError
+            with self.assertRaises(RuntimeError):
+                w.prepare("cpu", lambda *args: None)
+            self.assertEqual(video.read_bytes(), b"original")
+            check.side_effect = None
+            w.prepare("cpu", lambda *args: None)
+            self.assertTrue((root / ".ready").exists())
+            self.assertFalse((root / ".vds-install").exists())
+            self.assertEqual([p.read_bytes() for p in self.temp.rglob("original.mp4")], [b"original"])
+
+    def test_interrupted_unpack_counts_only_verified_members(self):
+        w = self.engine
+        with zipfile.ZipFile(self.dest, "w") as z:
+            z.writestr("lib/a", b"a" * 8192)
+            z.writestr("lib/b", b"b" * 8192)
+        data = self.dest.read_bytes()
+        item = (len(data), hashlib.sha256(data).hexdigest(), self.source)
+        with (
+            patch.dict(os.environ, VDS_ENGINES=str(self.temp)),
+            patch.object(w, "specs", return_value=[item]),
+            patch.object(w, "check_imports"),
+        ):
+            root = w.engine_dir("cpu")
+            cache, _, files, _, _ = w.disk_plan("cpu")
+            cache.mkdir()
+            files[0].write_bytes(data)
+            required = w.disk_plan("cpu")[-1]
+            w.unpack(files[0], root)
+            (root / ".vds-install").touch()
+            (root / "lib/b").write_bytes(b"x" * 8192)
+            self.assertEqual(w.disk_plan("cpu")[-1], required - 8192)
+            with patch("shutil.disk_usage", return_value=SimpleNamespace(free=required)):
+                w.prepare("cpu", lambda *args: None)
+            self.assertEqual(len(list(self.temp.rglob("a"))), 1)
+            self.assertCountEqual([p.read_bytes() for p in self.temp.rglob("b")], [b"x" * 8192, b"b" * 8192])
 
     def test_prepare_preserves_custom_downloads(self):
         w = self.engine
@@ -131,14 +200,32 @@ class PortableTests(unittest.TestCase):
                 self.assertFalse(models.ready(root), (name, broken))
             path.write_text('{"test":1}', encoding="utf-8")
 
+        expected = {
+            name: (root / name).read_bytes()
+            for name in (
+                "generation_config.json",
+                "merges.txt",
+                "model.safetensors",
+                "speech_tokenizer/model.safetensors",
+            )
+        }
+
         def snapshot(repo, local_dir, allow_patterns=None, **kwargs):
             if allow_patterns:
-                self.assertEqual(allow_patterns, ["generation_config.json"])
-                (Path(local_dir) / allow_patterns[0]).write_text('{"test":1}', encoding="utf-8")
+                self.assertCountEqual(allow_patterns, list(expected))
+                for name, content in expected.items():
+                    target = Path(local_dir) / name
+                    target.parent.mkdir(parents=True, exist_ok=True)
+                    target.write_bytes(content)
 
         for source, module in (("hf", "huggingface_hub"), ("ms", "modelscope")):
-            (root / "generation_config.json").write_text("broken", encoding="utf-8")
-            with patch.dict(sys.modules, {module: SimpleNamespace(snapshot_download=snapshot)}):
+            for name in expected:
+                (root / name).write_bytes(b"" if name == "merges.txt" else expected[name][:-1])
+            self.assertEqual(models.model_space(root, "0.6B"), models.MODEL_GB["0.6B"] * 1.1 * 10**9)
+            with (
+                patch.dict(sys.modules, {module: SimpleNamespace(snapshot_download=snapshot)}),
+                patch("shutil.disk_usage", return_value=SimpleNamespace(free=10**10)),
+            ):
                 models.ensure_model(self.temp, "0.6B", source, lambda text: None)
             self.assertTrue(models.ready(root))
 

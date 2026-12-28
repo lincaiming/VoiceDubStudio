@@ -3,15 +3,19 @@
 import hashlib
 import os
 import shutil
+import subprocess
 import sys
+import tempfile
 import time
 import urllib.error
 import urllib.request
+import uuid
 import zipfile
+import zlib
 from pathlib import Path, PurePosixPath
 
 from .i18n import tr
-from .paths import HOME, ROOT, WINDOWS
+from .paths import HOME, NO_CONSOLE, ROOT, WINDOWS, worker_exe
 
 MANIFEST = ROOT / ("windows" if WINDOWS else "ubuntu") / "engine.lock"
 
@@ -145,7 +149,11 @@ def unpack(wheel, root):
                 dest.chmod(0o700)
 
 
-def check_imports(device):
+def _probe(device, folder):
+    from .offline import isolate
+
+    isolate()
+    sys.path.insert(0, folder)
     import onnxruntime
 
     onnxruntime.disable_telemetry_events()
@@ -166,7 +174,54 @@ def check_imports(device):
         raise RuntimeError(tr("计算设备检查失败。请检查显卡驱动或在设置中改用 CPU。\n") + str(exc)) from exc
 
 
-def disk_plan(device, directory=None):
+def check_imports(device, folder):
+    # The probe must release its DLL handles before the validated tree moves on Windows.
+    result = subprocess.run(
+        [
+            worker_exe(),
+            "-B",
+            "-X",
+            "utf8",
+            "-c",
+            "import sys; from voicedub.engine import _probe; _probe(*sys.argv[1:])",
+            device,
+            str(folder),
+        ],
+        cwd=ROOT,
+        creationflags=NO_CONSOLE,
+        capture_output=True,
+    )
+    if result.returncode:
+        detail = result.stderr.decode("utf-8", "replace").strip()[-700:]
+        raise RuntimeError(tr("配音引擎加载失败。") + "\n" + detail)
+
+
+def _interrupted_files(root, wheels):
+    # Old installs also kept .vds-install after success. Never reclaim a published engine.
+    for folder in (root, *root.parent.glob(f".vds-install-{root.name}-*")):
+        if not (folder / ".vds-install").is_file() or (folder / ".ready").exists():
+            continue
+        for wheel in wheels:
+            with zipfile.ZipFile(wheel) as z:
+                for entry in z.infolist():
+                    if entry.is_dir() or entry.filename.partition("/")[0].endswith(".data"):
+                        continue
+                    path = folder / entry.filename
+                    if not path.is_relative_to(folder) or not path.is_file():
+                        continue
+                    stat = path.stat()
+                    if stat.st_size != entry.file_size or stat.st_nlink != 1 or path.resolve() != path:
+                        continue
+                    # Only reclaim intact members of verified wheels, leaving foreign files untouched.
+                    crc = 0
+                    with path.open("rb") as f:
+                        while block := f.read(1024 * 1024):
+                            crc = zlib.crc32(block, crc)
+                    if crc == entry.CRC:
+                        yield path
+
+
+def disk_plan(device, directory=None, *, reclaim=False):
     root = engine_dir(device, directory)
     custom = root.parent != HOME / "engines"
     cache = root.parent / ".vds-downloads" if custom else HOME / "downloads"
@@ -174,6 +229,7 @@ def disk_plan(device, directory=None):
         raise ValueError(tr("引擎目录异常，请移走后重试。\n{root}", root=cache))
     items = list(specs(device))
     paths = []
+    wheels = []
     extra = 0
     for size, sha, url in items:
         path = cache / url.rsplit("/", 1)[-1].replace("%2B", "+")
@@ -181,9 +237,11 @@ def disk_plan(device, directory=None):
         # A custom root's old downloads/ may contain the user's own files. Only read verified wheels.
         if custom and verified(legacy, size, sha):
             paths.append(legacy)
+            wheels.append(legacy)
             continue
         paths.append(path)
-        if path.is_file() and path.stat().st_size == size:
+        if verified(path, size, sha):
+            wheels.append(path)
             continue
         partial = path.with_suffix(".part")
         present = partial.stat().st_size if partial.is_file() else 0
@@ -192,20 +250,25 @@ def disk_plan(device, directory=None):
         elif not verified(partial, size, sha):
             extra += size
     unpacked = (8 if WINDOWS else 10) if device == "cuda" else 2.3
-    return cache, items, paths, extra, int(unpacked * 1e9) + extra
+    required = int(unpacked * 1e9) + extra
+    for path in set(_interrupted_files(root, wheels)):
+        if reclaim:
+            path.unlink()
+        else:
+            required -= path.stat().st_size
+    return cache, items, paths, extra, max(extra, required)
 
 
 def prepare(device, notify):
     root = engine_dir(device)
     if installed(device):
         return root
-    cache, items, paths, _, required = disk_plan(device)
+    if root.exists() and (
+        root.resolve() != root or not any((root / name).is_file() for name in (".vds-install", ".ready"))
+    ):
+        raise ValueError(tr("引擎目录异常，请移走后重试。\n{root}", root=root))
+    cache, items, paths, _, required = disk_plan(device, reclaim=True)
     cache.mkdir(parents=True, exist_ok=True)
-    if root.exists():
-        # Only remove an unfinished versioned application-owned installation.
-        if not (root / ".vds-install").is_file():
-            raise ValueError(tr("引擎目录异常，请移走后重试。\n{root}", root=root))
-        shutil.rmtree(root)
     total = sum(size for size, _, _ in items)
     if shutil.disk_usage(cache).free < required:
         raise ValueError(
@@ -238,18 +301,28 @@ def prepare(device, notify):
         else:
             tick(size)
         done += size
-    root.mkdir(parents=True)
-    (root / ".vds-install").touch()
-    for i, p in enumerate(paths):
-        notify(tr("解压配音引擎  ·  {n} / {total}", n=i + 1, total=len(paths)), 75 + int(21 * i / len(paths)))
-        unpack(p, root)
-    notify(tr("正在检查本地推理和计算设备"), 97)
-    from .offline import isolate
-
-    isolate()
-    sys.path.insert(0, str(root))
-    check_imports(device)
-    (root / ".ready").touch()
+    root.parent.mkdir(parents=True, exist_ok=True)
+    with tempfile.TemporaryDirectory(prefix=f".vds-install-{root.name}-", dir=root.parent) as tmp:
+        stage = Path(tmp)
+        (stage / ".vds-install").touch()
+        for i, p in enumerate(paths):
+            notify(
+                tr("解压配音引擎  ·  {n} / {total}", n=i + 1, total=len(paths)), 75 + int(21 * i / len(paths))
+            )
+            unpack(p, stage)
+        notify(tr("正在检查本地推理和计算设备"), 97)
+        check_imports(device, stage)
+        (stage / ".vds-install").rename(stage / ".ready")
+        # A damaged installation may also contain user files. Preserve it even after a successful repair.
+        backup = root.with_name(f"{root.name}.previous-{uuid.uuid4().hex}")
+        if root.exists():
+            root.rename(backup)
+        try:
+            stage.rename(root)
+        except OSError:
+            if backup.exists():
+                backup.rename(root)
+            raise
     for p in paths:
         if p.parent != cache:
             continue

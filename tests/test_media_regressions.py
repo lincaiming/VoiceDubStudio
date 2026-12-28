@@ -46,18 +46,59 @@ class MediaTests(unittest.TestCase):
             self.media.run(cmd)
         return video
 
-    def export(self, video, mode, rows, preview=False):
+    def export(self, video, mode, rows, preview=False, start=0):
         info = self.media.probe(video)
         folder = self.root / (mode + ("-preview" if preview else ""))
         folder.mkdir()
         audio = folder / "mix.wav"
         dest = folder / "out.mp4"
-        tone = f"sine=r=48000:d={info['ms'] / 1000}"
+        ms = info["ms"] - start
+        tone = f"sine=r=48000:d={ms / 1000}"
         self.media.run(["ffmpeg", "-v", "error", "-f", "lavfi", "-i", tone, audio])
         self.media.video_export(
-            video, dest, rows, audio, mode, info, 0, info["ms"], preview, lambda p: None, lambda: None
+            video, dest, rows, audio, mode, info, start, ms, preview, lambda p: None, lambda: None
         )
         return dest
+
+    def test_held_frame_at_tail(self):
+        from voicedub.subtitles import Cue
+
+        video = self.source("tail.mp4", 5, "-vf", r"select=lt(t\,1)+eq(n\,124)")
+        self.assertEqual(self.media.probe(video)["ms"], 5000)
+        for mode in ("burn", "keep"):
+            out = self.export(video, mode, [Cue(2100, 2900, "Last hold", "test")])
+            result = self.media.probe(out)
+            self.assertEqual(result["ms"], 5000)
+            self.assertAlmostEqual(result["audio_end"], 5000, delta=30)
+
+    def test_preview_starts_on_held_picture(self):
+        from voicedub.subtitles import Cue
+
+        filters = r"drawbox=c=white:t=fill:enable=gte(t\,4),select=lt(t\,1)+gte(t\,4)"
+        video = self.source("hold.mp4", 5, "-vf", filters)
+        for mode in ("burn", "keep", "soft"):
+            with self.subTest(mode=mode):
+                out = self.export(video, mode, [Cue(500, 900, "Intro", "test")], preview=True, start=1500)
+                # At one frame per second the cut from black to white should be 2.5 s into the preview.
+                frames = self.media.run(
+                    [
+                        "ffmpeg",
+                        "-v",
+                        "error",
+                        "-i",
+                        out,
+                        "-vf",
+                        "fps=1,scale=1:1",
+                        "-pix_fmt",
+                        "gray",
+                        "-f",
+                        "rawvideo",
+                        "-",
+                    ]
+                )
+                self.assertLess(frames[0], 20)
+                self.assertLess(frames[1], 20)
+                self.assertGreater(frames[-1], 200)
 
     def test_burn_between_video_frames(self):
         from voicedub.subtitles import Cue
@@ -104,8 +145,28 @@ class MediaTests(unittest.TestCase):
     def test_delayed_video_track(self):
         from voicedub.subtitles import Cue
 
-        video = self.source("delay.mp4", 2, "-f", "lavfi", "-i", "sine=d=3", "-vf", "setpts=PTS+1/TB")
-        self.assertEqual(self.media.probe(video)["ms"], 3000)
+        source = self.source("source.mp4", 2)
+        video = self.root / "delay.mp4"
+        self.media.run(
+            [
+                "ffmpeg",
+                "-v",
+                "error",
+                "-itsoffset",
+                "1",
+                "-i",
+                source,
+                "-f",
+                "lavfi",
+                "-i",
+                "sine=d=3",
+                "-c:v",
+                "copy",
+                video,
+            ]
+        )
+        info = self.media.probe(video)
+        self.assertEqual((info["video_start"], info["ms"]), (1000, 3000))
         for mode, preview in (
             ("keep", False),
             ("soft", False),
