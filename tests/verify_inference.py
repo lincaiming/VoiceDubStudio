@@ -11,6 +11,7 @@ import numpy as np
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from voicedub import library, media, subtitles  # noqa: E402
 from voicedub import paths as core  # noqa: E402
+from voicedub.settings import DEFAULTS  # noqa: E402
 
 assert core.BUNDLED and "DUBBING_HOME" in os.environ
 assert not core.REFDIR.exists(), "Use a fresh test directory."
@@ -29,7 +30,7 @@ core.init()
 ref = library.save_voice(fixture, "合成测试音", "欢迎使用本地语音工作室。这是一段用来测试声音的示例。")
 video = core.HOME / "测试画面.mp4"
 media.run(["ffmpeg", "-v", "error", "-f", "lavfi", "-i", "color=s=320x240:d=4", "-c:v", "libx264", video])
-options = core.DEFAULTS | dict(
+options = DEFAULTS | dict(
     size="0.6B", source="offline", device="cpu", voice=ref["id"], models=str(models), folder=str(core.HOME)
 )
 job = core.HOME / "jobs/smoke.json"

@@ -8,7 +8,8 @@ from PyQt6.QtGui import QFont
 from PyQt6.QtWidgets import QApplication
 
 from voicedub.i18n import set_language, tr
-from voicedub.paths import BUNDLED, FONT, HOME, ROOT, WINDOWS, init, load_settings
+from voicedub.paths import BUNDLED, FONT, HOME, ROOT, WINDOWS, init
+from voicedub.settings import load_settings
 from voicedub.ui.dialogs import msg
 from voicedub.ui.theme import apply_theme
 from voicedub.ui.window import Window

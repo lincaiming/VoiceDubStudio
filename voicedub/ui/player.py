@@ -10,7 +10,6 @@ from PyQt6.QtWidgets import (
 )
 
 from ..i18n import tr
-from ..media import run
 from ..subtitles import stamp
 from .theme import color
 from .widgets import box, button, glyph, label, row, set_button_icon
@@ -22,6 +21,7 @@ class Canvas(QWidget):
     def __init__(self):
         super().__init__()
         self.image = QImage()
+        self.message = ""
         self.setMinimumHeight(106)
         self.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Expanding)
         self.setCursor(Qt.CursorShape.PointingHandCursor)
@@ -47,7 +47,7 @@ class Canvas(QWidget):
             p.drawText(
                 QRect(0, top - 3, self.width(), 26),
                 Qt.AlignmentFlag.AlignCenter,
-                tr("拖入视频和字幕，或点击选择"),
+                tr(self.message or "拖入视频和字幕，或点击选择"),
             )
             f.setPixelSize(12)
             p.setFont(f)
@@ -55,7 +55,7 @@ class Canvas(QWidget):
             p.drawText(
                 QRect(0, top + 27, self.width(), 22),
                 Qt.AlignmentFlag.AlignCenter,
-                "MP4  /  MOV  /  MKV    +    SRT  /  VTT",
+                "" if self.message else "MP4  /  MOV  /  MKV    +    SRT  /  VTT",
             )
         else:
             p.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform)
@@ -81,17 +81,13 @@ class Player(QWidget):
         self.media = QMediaPlayer(self)
         self.output = QAudioOutput(self)
         self.media.setAudioOutput(self.output)
-        self.sink = QVideoSink(self)
-        self.sink.videoFrameChanged.connect(self.frame)
-        self.media.setVideoSink(self.sink)
+        self.sink = None
         self.media.setLoops(1)
         self.media.positionChanged.connect(self.pos)
         self.media.mediaStatusChanged.connect(self.apply_seek)
         self.media.seekableChanged.connect(self.apply_seek)
         self.media.playbackStateChanged.connect(self.changed)
-        self.media.errorOccurred.connect(
-            lambda *_: self.failed.emit(tr("预览播放器无法解码此文件，可尝试转为 H.264 MP4。"))
-        )
+        self.media.errorOccurred.connect(self.decode_failed)
         self.play = button("", "go", "flat", "播放或暂停", 17)
         self.play.clicked.connect(self.toggle)
         self.video.clicked.connect(self.toggle)
@@ -112,7 +108,12 @@ class Player(QWidget):
         self.media.stop()
         # The same URL may now point to a replacement file.
         self.media.setSource(QUrl())
+        if self.sink:
+            self.media.setVideoSink(None)
+            self.sink.deleteLater()
+            self.sink = None
         self.video.image = QImage()
+        self.video.message = "正在加载视频…" if path else ""
         self.video.update()
         self.source = path
         self.offset = offset
@@ -120,39 +121,25 @@ class Player(QWidget):
         self.slider.setRange(0, ms)
         self.pos(0)
         if path:
+            # A new sink keeps late frames from the previous source out of the preview.
+            self.sink = QVideoSink(self)
+            self.sink.videoFrameChanged.connect(self.frame)
+            self.media.setVideoSink(self.sink)
             self.media.setSource(QUrl.fromLocalFile(str(path)))
-            try:
-                img = run(
-                    [
-                        "ffmpeg",
-                        "-v",
-                        "error",
-                        "-ss",
-                        str(min(0.68, ms / 2500)),
-                        "-i",
-                        path,
-                        "-frames:v",
-                        1,
-                        "-vf",
-                        "scale=900:-2",
-                        "-c:v",
-                        "png",
-                        "-f",
-                        "image2pipe",
-                        "pipe:1",
-                    ],
-                    timeout=8,
-                )
-                self.video.image = QImage.fromData(img)
-                self.video.update()
-            except Exception:
-                pass
             self.media.pause()
 
+    def decode_failed(self):
+        if self.source and self.media.error() != QMediaPlayer.Error.NoError:
+            self.video.message = "视频预览不可用"
+            self.video.image = QImage()
+            self.video.update()
+            self.failed.emit(tr("预览播放器无法解码此文件，可尝试转为 H.264 MP4。"))
+
     def frame(self, frame):
-        if frame.isValid() and self.source:
+        if self.sender() is self.sink and frame.isValid() and self.source:
             image = frame.toImage()
             if not image.isNull():
+                self.video.message = ""
                 self.video.image = image
                 self.video.update()
 
@@ -193,17 +180,8 @@ class Listen:
         self.player = QMediaPlayer(self)
         self.device = QAudioOutput(self)
         self.player.setAudioOutput(self.device)
-        self.end_play = 0
-        self.player.positionChanged.connect(self.clip_stop)
 
-    def clip_stop(self, t):
-        if self.end_play and t >= self.end_play:
-            self.end_play = 0
-            self.player.stop()
-
-    def listen(self, path, start=0, dur=0):
+    def listen(self, path):
         self.player.stop()
-        self.end_play = start + dur if dur else 0
         self.player.setSource(QUrl.fromLocalFile(str(path)))
-        self.player.setPosition(start)
         self.player.play()

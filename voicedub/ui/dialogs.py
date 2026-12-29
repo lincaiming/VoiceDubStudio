@@ -1,6 +1,6 @@
 from pathlib import Path
 
-from PyQt6.QtCore import Qt, QUrl
+from PyQt6.QtCore import Qt, QTimer, QUrl
 from PyQt6.QtGui import QDesktopServices
 from PyQt6.QtWidgets import (
     QDialog,
@@ -14,10 +14,10 @@ from PyQt6.QtWidgets import (
     QWidget,
 )
 
-from .. import engine
+from .. import resources
 from ..i18n import tr
 from ..library import clear_cache, delete_voice, recognize, save_pcm, voicefile, voices
-from ..models import SIZES, model_path, ready
+from ..models import SIZES
 from ..paths import AUDIO, BUNDLED, HOME, WINDOWS
 from .clip import ClipEditor
 from .widgets import Choice, box, button, label, line, mark, row
@@ -290,15 +290,17 @@ class Settings(QDialog):
         f.setSpacing(12)
         self.path = QLineEdit(opt["models"])
         self.engine_path = QLineEdit(opt["engines"])
+        self.folder_timer = QTimer(self)
+        self.folder_timer.setSingleShot(True)
+        self.folder_timer.timeout.connect(self.modelstate)
+        self.finished.connect(self.folder_timer.stop)
         self.device.currentIndexChanged.connect(self.modelstate)
-        self.engine_path.textChanged.connect(self.modelstate)
         f.addRow(tr("推理设备"), self.device)
         f.addRow(tr("模型来源"), self.source)
         if BUNDLED:
             f.addRow(tr("引擎目录"), self.folder_row(self.engine_path))
         f.addRow(tr("模型目录"), self.folder_row(self.path))
         self.info = label("", "muted")
-        self.path.textChanged.connect(self.modelstate)
         f.addRow(tr("资源状态"), self.info)
         layout.addLayout(f)
         self.modelstate()
@@ -331,6 +333,8 @@ class Settings(QDialog):
         layout.addLayout(row(dl, 1, cancel, save))
 
     def folder_row(self, field):
+        field.textChanged.connect(self.schedule_check)
+
         def choose():
             path = QFileDialog.getExistingDirectory(self, tr("选择目录"), field.text())
             if path:
@@ -340,14 +344,19 @@ class Settings(QDialog):
         browse.clicked.connect(choose)
         return row((field, 1), browse)
 
+    def schedule_check(self):
+        self.info.setText("…")
+        self.folder_timer.start(300)
+
     def modelstate(self):
+        self.folder_timer.stop()
         try:
-            entries = []
-            if BUNDLED:
-                entries.append(
-                    (tr("引擎"), engine.installed(self.device.currentData(), self.engine_path.text()))
-                )
-            entries.extend((size, ready(model_path(self.path.text(), size))) for size in SIZES)
+            options = dict(
+                models=self.path.text(), engines=self.engine_path.text(), device=self.device.currentData()
+            )
+            state = resources.availability(options, SIZES)
+            entries = [(tr("引擎"), state.engine)] if BUNDLED else []
+            entries.extend(state.models.items())
             self.info.setText(
                 "   /   ".join(name + tr(" 已就绪" if ok else " 待下载") for name, ok in entries)
             )

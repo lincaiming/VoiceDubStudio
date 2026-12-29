@@ -54,20 +54,6 @@ REFDIR = HOME / "voices"
 CACHE = HOME / "cache"
 PREV = HOME / "previews"
 SETTINGS = HOME / "settings.json"
-DEFAULTS = dict(
-    size="0.6B",
-    engines=str(HOME / "engines"),
-    theme="dark",
-    language="zh",
-    source="ms",
-    device="cuda",
-    voice="",
-    models=str(HOME / "models"),
-    folder=str(Path.home() / "Videos" / "配音成片"),
-    mode="burn",
-    video="",
-    subs="",
-)
 
 
 def init():
@@ -107,24 +93,3 @@ def write_json(path, data):
 
 def digest(data):
     return hashlib.sha256(data).hexdigest()
-
-
-def load_settings():
-    data = read_json(SETTINGS, {})
-    options = DEFAULTS.copy()
-    if isinstance(data, dict):
-        options.update({key: data[key] for key in DEFAULTS if isinstance(data.get(key), str)})
-    from .models import SIZES
-
-    for key, valid in (
-        ("size", SIZES),
-        ("source", ("hf", "ms", "offline")),
-        ("device", ("cpu", "cuda")),
-        ("mode", ("soft", "keep", "burn")),
-    ):
-        if options[key] not in valid:
-            options[key] = DEFAULTS[key]
-    for key in ("models", "folder", "engines"):
-        if not options[key].strip():
-            options[key] = DEFAULTS[key]
-    return options

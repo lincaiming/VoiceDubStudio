@@ -23,6 +23,14 @@ def main(argv):
     os.umask(0o077)
     os.environ.update(HF_HUB_DISABLE_TELEMETRY="1", GRADIO_ANALYTICS_ENABLED="False", DO_NOT_TRACK="1")
     action, *args = argv
+    if action == "preflight":
+        from voicedub.resources import download_prompt
+
+        device, models, size, *stages = args
+        options = dict(device=device, engines=os.environ["VDS_ENGINES"], models=models, size=size)
+        prompt, enough = download_prompt(options, stages)
+        emit("done", action=action, prompt=prompt, enough=enough)
+        return
     if action == "setup" and BUNDLED:
         emit("done", action=action, path=str(engine.prepare(args[0], status)))
         return

@@ -40,10 +40,10 @@ QComboBox QAbstractItemView { background:$raised; border:1px solid $border; colo
 QComboBox QAbstractItemView::item { padding:6px; min-height:24px; }
 QLineEdit:focus,QComboBox:focus,QPlainTextEdit:focus { border:1px solid $accent; }
 QPlainTextEdit { padding: 7px 8px; font-size:15px; }
-QTableWidget { background:$surface; selection-background-color:$selected; selection-color:$text; gridline-color:$border; border:none; outline:0; }
-QTableWidget::item { border:0px; border-bottom:1px solid $border; padding-left:6px; padding-right:4px; }
-QTableWidget::item:selected { background:$selected; color:$text; }
-QTableWidget::item:hover:!selected { background:$hover; }
+QTableView { background:$surface; selection-background-color:$selected; selection-color:$text; gridline-color:$border; border:none; outline:0; }
+QTableView::item { border:0px; border-bottom:1px solid $border; padding-left:6px; padding-right:4px; }
+QTableView::item:selected { background:$selected; color:$text; }
+QTableView::item:hover:!selected { background:$hover; }
 QHeaderView { background:$field; border:0px; }
 QHeaderView::section { background:$field; color:$muted; border:none; font-size:12px; font-weight:500; padding:8px 6px; }
 QCheckBox { color:$text; spacing:6px; font-size:13px; }

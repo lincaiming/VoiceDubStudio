@@ -6,6 +6,7 @@ from PyQt6.QtWidgets import QButtonGroup, QGridLayout, QProgressBar, QScrollArea
 from .. import __version__
 from ..i18n import LANGUAGES, tr
 from ..models import SIZES
+from ..paths import WINDOWS
 from .player import Player
 from .theme import THEMES
 from .timeline import Timeline
@@ -23,6 +24,8 @@ def build_layout(window):
     root.setObjectName("root")
     window.setCentralWidget(root)
     window.setMinimumSize(760, 460)
+    screen = window.screen().availableGeometry()
+    window.resize(min(1340, screen.width() - 48), min(858, screen.height() - (44 if WINDOWS else 48)))
     outer = box(root, True, spacing=0)
     scroll = QScrollArea()
     scroll.setWidgetResizable(True)
@@ -78,8 +81,6 @@ def build_layout(window):
     for b in [window.original, window.result]:
         b.setCheckable(True)
         b.setMinimumHeight(17)
-    window.result.setEnabled(False)
-    window.original.setChecked(True)
     left.addLayout(row(label("视频预览", "section"), 1, window.original, window.result, spacing=6))
     window.view = Player()
     left.addWidget(window.view, 1)
@@ -131,7 +132,6 @@ def build_layout(window):
     sidebar.addWidget(opts)
     window.timeline = Timeline()
     middle.addWidget(window.timeline, 59)
-    window.timeline.begin.clicked.connect(lambda: window.choose_sub() if window.project.video else window.choose_both())
     window.timeline.seek.connect(window.seek_to)
     window.timeline.edited.connect(window.edit)
     window.timeline.action.connect(window.start)
@@ -165,21 +165,6 @@ def build_layout(window):
     window.full.setMinimumWidth(140)
     window.full.setStyleSheet("font-size: 15px;")
     window.preview.setMinimumWidth(112)
-    window.abortBtn.hide()
     outer.addWidget(footer)
-    window.locked = [
-        window.language,
-        window.lib,
-        window.settings,
-        window.vbtn,
-        window.sbtn,
-        window.voicelist,
-        window.captions,
-        window.add,
-        window.destination,
-        window.preview,
-        window.full,
-        *window.sizes.values(),
-    ]
     window.shortcut = QShortcut(QKeySequence("Ctrl+O"), window)
     window.shortcut.activated.connect(window.choose_both)

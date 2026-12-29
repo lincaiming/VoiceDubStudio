@@ -2,16 +2,15 @@
 
 import bisect
 
-from PyQt6.QtCore import Qt, pyqtSignal
-from PyQt6.QtGui import QColor
+from PyQt6.QtCore import QAbstractTableModel, QModelIndex, Qt, pyqtSignal
+from PyQt6.QtGui import QColor, QFont
 from PyQt6.QtWidgets import (
     QAbstractItemView,
     QCheckBox,
     QFrame,
     QHeaderView,
     QPlainTextEdit,
-    QTableWidget,
-    QTableWidgetItem,
+    QTableView,
     QWidget,
 )
 
@@ -27,6 +26,75 @@ def clock(ms):
     return s[3:] if ms < 3600000 else s
 
 
+ALERTS = {"fast", "pause", "invalid", "outside"}
+Role = Qt.ItemDataRole
+
+
+class CueModel(QAbstractTableModel):
+    """Only format requested cells. Visible row numbers map back to the original subtitle indices."""
+
+    def __init__(self, parent):
+        super().__init__(parent)
+        self.rows = []
+        self.states = []
+        self.visible = range(0)
+        self.small = QFont(parent.font())
+        self.small.setPixelSize(12)
+        self.mono = QFont(self.small)
+        self.mono.setFamily("Consolas" if WINDOWS else "DejaVu Sans Mono")
+
+    def reset(self, rows=None, filtered=False, keep=-1):
+        self.beginResetModel()
+        if rows is not None:
+            self.rows = rows
+            self.states = [("new", None)] * len(rows)
+        self.visible = (
+            [i for i, (state, _) in enumerate(self.states) if state in ALERTS or i == keep]
+            if filtered
+            else range(len(self.rows))
+        )
+        self.endResetModel()
+
+    def rowCount(self, parent=QModelIndex()):
+        return 0 if parent.isValid() else len(self.visible)
+
+    def columnCount(self, parent=QModelIndex()):
+        return 0 if parent.isValid() else 4
+
+    def headerData(self, section, orientation, role):
+        if role == Role.DisplayRole and orientation == Qt.Orientation.Horizontal:
+            return tr(("序号", "时间", "字幕原文", "配音状态")[section])
+
+    def source_row(self, index):
+        return self.visible[index.row()] if index.isValid() else -1
+
+    def data(self, index, role=Role.DisplayRole):
+        if not index.isValid():
+            return None
+        i, col = self.source_row(index), index.column()
+        if role == Role.FontRole and col != 2:
+            return self.mono if col == 1 else self.small
+        if role == Role.TextAlignmentRole and col == 0:
+            return Qt.AlignmentFlag.AlignCenter
+        state, speed = self.states[i]
+        if role == Role.ForegroundRole and col != 2:
+            if col < 2 or state == "new":
+                return QColor(color("muted"))
+            return QColor(color("warning" if state in ALERTS else "accent"))
+        if role in (Role.DisplayRole, Role.ToolTipRole):
+            cue = self.rows[i]
+            if col == 1:
+                return clock(cue.start) + "\n" + clock(cue.end)
+            if col == 3:
+                text = tr(STATUS[state])
+                if role == Role.ToolTipRole and speed:
+                    text += tr("  ·  语速 {speed:.2f} 倍", speed=speed)
+                return text
+            if role == Role.ToolTipRole:
+                return cue.text
+            return f"{i + 1:02d}" if col == 0 else cue.text.replace("\n", " ")
+
+
 class Timeline(QFrame):
     action = pyqtSignal(str)
     seek = pyqtSignal(int)
@@ -35,11 +103,10 @@ class Timeline(QFrame):
     def __init__(self):
         super().__init__()
         self.setObjectName("panel")
-        self.rows = []
+        self.model = CueModel(self)
         self.current = -1
         self.busy = False
         self.blockedit = False
-        self.states = []
         rh = box(self, True, 0, 0)
         cap = box(margin=(17, 13, 17, 12), spacing=10)
         rh.addLayout(cap)
@@ -51,7 +118,8 @@ class Timeline(QFrame):
         self.filter = QCheckBox()
         self.filter.toggled.connect(self.filter_rows)
         cap.addWidget(self.filter)
-        self.table = QTableWidget(0, 4)
+        self.table = QTableView()
+        self.table.setModel(self.model)
         self.table.setAcceptDrops(False)
         self.table.setSelectionBehavior(QAbstractItemView.SelectionBehavior.SelectRows)
         self.table.setSelectionMode(QAbstractItemView.SelectionMode.SingleSelection)
@@ -69,9 +137,11 @@ class Timeline(QFrame):
             Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter
         )
         self.table.setVerticalScrollMode(QAbstractItemView.ScrollMode.ScrollPerPixel)
-        self.table.currentCellChanged.connect(self.selected)
-        self.table.cellClicked.connect(lambda i, _: self.seek.emit(i))
-        self.table.cellDoubleClicked.connect(lambda i, j: self.action.emit("line"))
+        self.table.selectionModel().currentChanged.connect(
+            lambda index, _: self.selected(self.model.source_row(index))
+        )
+        self.table.clicked.connect(lambda index: self.seek.emit(self.model.source_row(index)))
+        self.table.doubleClicked.connect(lambda _: self.action.emit("line"))
         rh.addWidget(self.table, 1)
         self.empty = label("", "muted")
         self.empty.setAlignment(Qt.AlignmentFlag.AlignCenter)
@@ -122,9 +192,18 @@ class Timeline(QFrame):
         editor.addWidget(self.words)
         editor.addWidget(self.wordinfo)
 
+    @property
+    def rows(self):
+        return self.model.rows
+
+    @property
+    def states(self):
+        return self.model.states
+
     def refresh(self):
         self.filter.setText(tr("只看需复听"))
-        self.table.setHorizontalHeaderLabels([tr(s) for s in ("序号", "时间", "字幕原文", "配音状态")])
+        self.model.headerDataChanged.emit(Qt.Orientation.Horizontal, 0, 3)
+        self.table.viewport().update()
         self.words.setPlaceholderText(tr("可在此修改读法，画面字幕保留原文。"))
         self.num.setText(tr("{n} 句", n=len(self.rows)))
         self.empty.setText(
@@ -135,82 +214,57 @@ class Timeline(QFrame):
             )
         )
         self.describe_selection()
-        for i, (state, speed) in enumerate(self.states):
-            for j in (0, 1):
-                self.table.item(i, j).setForeground(QColor(color("muted")))
-            self.cue_status(i, state, speed)
 
     def populate(self, rows):
-        self.rows = rows
-        self.states = [("new", None)] * len(rows)
-        self.current = -1
         self.filter.blockSignals(True)
         self.filter.setChecked(False)
         self.filter.blockSignals(False)
-        self.table.blockSignals(True)
-        self.table.setRowCount(0)
-        self.table.setRowCount(len(self.rows))
-        self.table.setColumnWidth(1, 118 if any(c.end >= 3600000 for c in self.rows) else 108)
-        self.table.setVisible(bool(self.rows))
+        self.model.reset(rows)
+        self.table.setColumnWidth(1, 118 if rows and rows[-1].end >= 3600000 else 108)
+        self.table.setVisible(bool(rows))
         self.empty.hide()
-        self.guide.setVisible(not self.rows)
-        self.editor.setVisible(bool(self.rows))
-        self.filter.setVisible(bool(self.rows))
-        for i, c in enumerate(self.rows):
-            for j, t in enumerate(
-                [f"{i + 1:02d}", clock(c.start) + "\n" + clock(c.end), c.text.replace("\n", " "), ""]
-            ):
-                it = QTableWidgetItem(t)
-                it.setToolTip(c.text if j != 1 else t)
-                if j == 0:
-                    it.setTextAlignment(Qt.AlignmentFlag.AlignCenter)
-                if j != 2:
-                    it.setForeground(QColor(color("muted")))
-                    font = it.font()
-                    font.setPixelSize(12)
-                    if j == 1:
-                        font.setFamily("Consolas" if WINDOWS else "DejaVu Sans Mono")
-                    it.setFont(font)
-                self.table.setItem(i, j, it)
-        self.table.blockSignals(False)
-        if self.rows:
-            self.table.setCurrentCell(0, 2)
+        self.guide.setVisible(not rows)
+        self.editor.setVisible(bool(rows))
+        self.filter.setVisible(bool(rows))
+        if rows:
+            self.table.setCurrentIndex(self.model.index(0, 2))
             self.table.scrollToTop()
         else:
             self.selected(-1)
         self.refresh()
 
-    def cue_status(self, i, state, speed=None):
-        self.states[i] = (state, speed)
-        it = self.table.item(i, 3)
-        alert = state in ("fast", "pause", "invalid", "outside")
-        it.setData(Qt.ItemDataRole.UserRole, alert)
-        it.setForeground(QColor(color("warning" if alert else "muted" if state == "new" else "accent")))
-        text = tr(STATUS[state])
-        it.setText(text)
-        it.setToolTip(text + (tr("  ·  语速 {speed:.2f} 倍", speed=speed) if speed else ""))
-        if self.filter.isChecked() and i != self.current:
-            self.table.setRowHidden(i, not alert)
+    def set_states(self, states):
+        self.model.states = [(state, None) for state in states]
+        if self.filter.isChecked():
+            self.filter_rows(True)
+        elif self.rows:
+            self.model.dataChanged.emit(self.model.index(0, 3), self.model.index(len(self.rows) - 1, 3))
 
-    def filter_rows(self, on):
-        first = -1
-        for i in range(len(self.rows)):
-            visible = not on or self.table.item(i, 3).data(Qt.ItemDataRole.UserRole)
-            self.table.setRowHidden(i, not visible)
-            if visible and first < 0:
-                first = i
-        if first >= 0:
-            self.table.setCurrentCell(first, 2)
-            self.selected(first)
+    def cue_status(self, i, state, speed=None):
+        old, _ = self.states[i]
+        self.states[i] = (state, speed)
+        if self.filter.isChecked():
+            if i != self.current and (old in ALERTS) != (state in ALERTS):
+                self.filter_rows(True, self.current)
+                return
+            if i not in self.model.visible:
+                return
+            i = self.model.visible.index(i)
+        index = self.model.index(i, 3)
+        self.model.dataChanged.emit(index, index)
+
+    def filter_rows(self, on, keep=-1):
+        self.model.reset(filtered=on, keep=keep)
+        if self.model.visible:
+            row = self.model.visible.index(keep) if keep >= 0 else 0
+            self.table.setCurrentIndex(self.model.index(row, 2))
         else:
-            self.table.clearSelection()
-            self.table.setCurrentCell(-1, -1)
             self.selected(-1)
         self.empty.setText(tr("没有需要复听的句子。" if on else "导入 SRT 或 VTT 后，可逐句试听和修改读音。"))
-        self.table.setVisible(first >= 0)
-        self.empty.setVisible(bool(self.rows) and first < 0)
+        self.table.setVisible(bool(self.model.visible))
+        self.empty.setVisible(bool(self.rows) and not self.model.visible)
 
-    def selected(self, i, *args):
+    def selected(self, i):
         self.current = i
         self.blockedit = True
         self.words.setPlainText(self.rows[i].spoken if i >= 0 else "")
@@ -229,7 +283,7 @@ class Timeline(QFrame):
             return
         i = bisect.bisect_right(self.rows, ms, key=lambda c: c.start) - 1
         if i >= 0 and self.current != i:
-            self.table.setCurrentCell(i, 2)
+            self.table.setCurrentIndex(self.model.index(i, 2))
 
     def edit(self):
         if self.blockedit or self.current < 0:

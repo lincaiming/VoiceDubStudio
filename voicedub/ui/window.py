@@ -2,19 +2,17 @@
 
 from pathlib import Path
 
-from PyQt6.QtCore import QTimer, QUrl
+from PyQt6.QtCore import QThreadPool, QTimer, QUrl, pyqtSignal
 from PyQt6.QtGui import QDesktopServices
 from PyQt6.QtWidgets import QApplication, QDialog, QFileDialog, QMainWindow
 
-from .. import engine
+from .. import resources
+from ..engine import device_label
 from ..i18n import LANGUAGES, set_language, tr
-from ..library import cache_file, existing, voicefile, voices
-from ..media import probe, run
-from ..models import model_path, ready
-from ..paths import BUNDLED, ROOT, SETTINGS, WINDOWS, load_settings, output_folder, write_json
-from ..project import Project, open_files
-from ..resources import download_prompt, plan
-from ..subtitles import speech_error
+from ..library import voicefile, voices
+from ..paths import BUNDLED, SETTINGS, WINDOWS, output_folder, write_json
+from ..project import Project, RenderResult, load_project, select_files
+from ..settings import load_settings
 from .dialogs import Settings, VoiceDialog, choose_episode, msg
 from .layout import MODES, build_layout
 from .player import Listen
@@ -22,20 +20,13 @@ from .runner import TaskRunner
 from .theme import THEMES, apply_theme, color
 from .widgets import icon, refresh_widgets
 
-
-def device_label():
-    try:
-        gpu = (
-            run(["nvidia-smi", "--query-gpu=name", "--format=csv,noheader"], timeout=4)
-            .decode()
-            .splitlines()[0]
-        )
-        return gpu.replace("NVIDIA GeForce ", "")
-    except Exception:
-        return None
+# A full cache scan can exceed a frame even on a warm local disk.
+BACKGROUND_ROWS = 256
 
 
 class Window(QMainWindow, Listen):
+    loaded = pyqtSignal(object, object, object)
+
     def __init__(self, restore=True):
         super().__init__()
         self.opt = load_settings()
@@ -45,44 +36,45 @@ class Window(QMainWindow, Listen):
             self.opt["language"] = "zh"
         set_language(self.opt["language"])
         self.setAcceptDrops(True)
-        self.setMinimumSize(1020, 680)
         self.init_audio()
-        if (
-            not SETTINGS.exists()
-            and (ROOT / ".venv" / ".ready").is_file()
-            and (ROOT / ".venv" / ".ready").read_text().strip() == "cpu"
-        ):
-            self.opt["device"] = "cpu"
         self.gpu = device_label()
         if (BUNDLED or WINDOWS) and not self.gpu:
             self.opt["device"] = "cpu"
         self.project = Project()
+        self._pending = None
+        self._incoming = None
+        self.loaded.connect(self._finish_read)
         self.edit_timer = QTimer(self)
         self.edit_timer.setSingleShot(True)
         self.edit_timer.timeout.connect(self.flush_edits)
-        self.ports = {}
+        self.last_result: RenderResult | None = None
         self.last = "original"
         self.runner = TaskRunner(self)
         self.runner.progress.connect(self.status)
+        self.runner.checked.connect(self.confirm_download)
         self.runner.completed.connect(self.completed)
-        self.runner.failed.connect(self.failed)
-        self.runner.cancelled.connect(self.cancelled)
+        self.runner.failed.connect(self.interrupted)
+        self.runner.cancelled.connect(self.interrupted)
         build_layout(self)
+        self.timeline.begin.clicked.connect(
+            lambda: self.choose_sub() if self.project.video else self.choose_both()
+        )
         self.runner.cue.connect(self.timeline.cue_status)
         self.runner.finishing.connect(self.update_controls)
         QApplication.styleHints().colorSchemeChanged.connect(self.system_changed)
         self.fill_voices(self.opt["voice"])
+        self.refresh_model()
         self.refresh_appearance()
         self.timeline.populate([])
         self.restore(restore)
-        self.resize(
-            min(1340, self.screen().availableGeometry().width() - 48),
-            min(858, self.screen().availableGeometry().height() - (44 if WINDOWS else 48)),
-        )
 
     @property
     def busy(self):
         return self.runner.busy
+
+    @property
+    def loading(self):
+        return self._pending is not None
 
     def appearance_changed(self):
         self.opt.update(theme=self.theme.currentData(), language=self.language.currentData())
@@ -109,8 +101,8 @@ class Window(QMainWindow, Listen):
             self.voicelist.setItemText(0, tr("请添加音色"))
         self.timeline.refresh()
         self.file_labels()
-        self.result.setText(self.result_title())
-        self.refresh_model()
+        self.refresh_result()
+        self.show_model_status()
         self.view.video.update()
         self.idle_text()
 
@@ -120,9 +112,15 @@ class Window(QMainWindow, Listen):
         self.sname.setText(p.subtitle.name if p.subtitle else tr("选择带时间轴的字幕"))
 
     def result_title(self):
-        if not self.ports:
+        if not self.last_result:
             return tr("试听 / 成片")
-        return tr("试听" if "preview" in self.ports else "成片")
+        return tr("试听" if self.last_result["action"] == "preview" else "成片")
+
+    def refresh_result(self):
+        self.original.setChecked(self.last == "original")
+        self.result.setChecked(self.last != "original")
+        self.result.setEnabled(self.last_result is not None)
+        self.result.setText(self.result_title())
 
     def restore(self, load_previous=True):
         paths = [Path(self.opt[k]) for k in ("video", "subs") if load_previous and self.opt[k]]
@@ -152,14 +150,17 @@ class Window(QMainWindow, Listen):
             msg(self, tr("设置未保存，请检查磁盘空间和写入权限。\n{error}", error=exc))
 
     def refresh_model(self):
-        device = self.opt["device"]
-        self.deviceText.setText("CPU" if device == "cpu" else self.gpu or tr("未检测到 NVIDIA 显卡"))
         try:
-            model = ready(model_path(self.opt["models"], self.opt["size"]))
-            runtime = not BUNDLED or engine.installed(device, self.opt["engines"])
-            ok = model and runtime
+            self.resources_ready = resources.availability(self.opt).ready
         except (OSError, RuntimeError, ValueError):
-            ok = False
+            self.resources_ready = False
+        self.show_model_status()
+
+    def show_model_status(self):
+        ok = self.resources_ready
+        self.deviceText.setText(
+            "CPU" if self.opt["device"] == "cpu" else self.gpu or tr("未检测到 NVIDIA 显卡")
+        )
         title = (
             "资源已就绪" if ok else "缺少本地资源" if self.opt["source"] == "offline" else "首次使用按需下载"
         )
@@ -167,12 +168,11 @@ class Window(QMainWindow, Listen):
         self.available.setStyleSheet("color:" + color("accent" if ok else "muted"))
 
     def invalidate(self):
-        self.ports = {}
-        if self.project.video and self.last != "original":
+        self.last_result = None
+        if self.last != "original":
             self.display("original")
-        self.result.setChecked(False)
-        self.result.setEnabled(False)
-        self.result.setText(self.result_title())
+        else:
+            self.refresh_result()
 
     def change_size(self, size):
         if self.opt["size"] == size:
@@ -205,8 +205,13 @@ class Window(QMainWindow, Listen):
         self.save()
         self.reset_states()
 
+    @property
+    def current_voice(self):
+        i = self.voicelist.currentIndex()
+        return self.profile[i] if 0 <= i < len(self.profile) else None
+
     def voices_dialog(self, add=False, reference=None):
-        if self.busy:
+        if self.busy or self.loading:
             return
         self.view.media.pause()
         self.player.stop()
@@ -225,14 +230,14 @@ class Window(QMainWindow, Listen):
         return ok
 
     def sample(self):
-        v = self.voicelist.currentIndex()
-        if not self.profile:
+        voice = self.current_voice
+        if not voice:
             return
         self.view.media.pause()
         if self.player.isPlaying():
             self.player.stop()
         else:
-            self.listen(voicefile(self.profile[v]))
+            self.listen(voicefile(voice))
 
     def preferences(self):
         self.player.stop()
@@ -309,65 +314,100 @@ class Window(QMainWindow, Listen):
         try:
             self.edit_timer.stop()
             self.project.flush_edits()
-            project, reference = open_files(
-                paths, self.project, restoring, lambda v, s: choose_episode(self, v, s)
+            previous = self._incoming or self.project
+            project, reference = select_files(
+                paths, previous, restoring, lambda v, s: choose_episode(self, v, s)
             )
-            if project is not self.project:
-                self.project = project
-                self.player.stop()
-                self.ports.clear()
-                self.display("original")
-                self.file_labels()
-                self.timeline.populate(project.rows)
-                self.reset_states()
-                self.save()
-            if reference:
-                self.voices_dialog(True, reference)
         except Exception as e:
-            msg(self, e, "无法导入")
+            return msg(self, e, "无法导入")
+        if project is previous:
+            if reference:
+                if self._incoming:
+                    self._reference = reference
+                else:
+                    self.voices_dialog(True, reference)
+            return
+
+        self._incoming, self._reference = project, reference
+        options, voice = self.opt.copy(), self.current_voice
+
+        def read():
+            load_project(project)
+            return project.cue_states(options, voice)
+
+        self._read(read, lambda states: self._finish_import(project, states))
+
+    def _read(self, read, apply):
+        # A newer import supersedes any queued result. Only the GUI thread applies it.
+        self._pending = read
+        self.update_controls()
+        self.status(tr("正在导入素材…" if self._incoming else "正在检查分句缓存…"), -1)
+
+        def run():
+            if read is not self._pending:
+                return
+            try:
+                result = read()
+            except Exception as exc:
+                result = exc
+            if read is self._pending:
+                self.loaded.emit(read, apply, result)
+
+        QThreadPool.globalInstance().start(run)
+
+    def _finish_read(self, read, apply, result):
+        if read is not self._pending:
+            return
+        importing = self._incoming is not None
+        self._pending = self._incoming = None
+        self.update_controls()
+        self.idle_text()
+        if isinstance(result, Exception):
+            return msg(self, result, "无法导入" if importing else "任务失败")
+        apply(result)
+
+    def _finish_import(self, project, states):
+        self.project = project
+        self.player.stop()
+        self.last_result = None
+        self.display("original")
+        self.file_labels()
+        self.timeline.populate(project.rows)
+        self.timeline.set_states(states)
+        self.update_controls()
+        self.idle_text()
+        self.save()
+        if self._reference:
+            self.voices_dialog(True, self._reference)
 
     def display(self, kind, play=False):
-        if kind not in self.ports:
-            kind = "original"
-        self.last = kind
-        if kind == "original":
-            self.view.set_source(self.project.video, self.project.info["ms"] if self.project.info else 0)
+        result = self.last_result
+        if result and result["action"] == kind:
+            self.last = kind
+            self.view.set_source(Path(result["path"]), result["duration"], result["start"])
         else:
-            p, ms, offset = self.ports[kind]
-            self.view.set_source(p, ms, offset)
-            self.result.setText(self.result_title())
-            self.result.setEnabled(True)
-        self.original.setChecked(kind == "original")
-        self.result.setChecked(kind != "original")
+            self.last = "original"
+            self.view.set_source(self.project.video, self.project.info["ms"] if self.project.info else 0)
+        self.refresh_result()
         if play:
             self.view.media.play()
 
     def switch_result(self):
-        if self.ports:
-            self.display(next(reversed(self.ports)))
+        if self.last_result:
+            self.display(self.last_result["action"])
 
     def reset_states(self):
         self.invalidate()
         self.timeline.filter.setChecked(False)
-        for i in range(len(self.project.rows)):
-            self.refresh_cue(i)
+        project, options, voice = self.project, self.opt.copy(), self.current_voice
+        if voice and len(project.rows) >= BACKGROUND_ROWS:
+            return self._read(lambda: project.cue_states(options, voice), self.timeline.set_states)
+        self.timeline.set_states(project.cue_states(options, voice))
         self.update_controls()
         self.idle_text()
 
     def refresh_cue(self, i):
-        c = self.project.rows[i]
-        v = next((v for v in self.profile if v["id"] == self.opt["voice"]), None)
-        if speech_error(c, i + 1):
-            status = "invalid"
-        elif self.project.info and c.end > self.project.info["ms"]:
-            status = "outside"
-        elif v and existing(cache_file(v, self.opt, c, self.project.script_id, i)):
-            status = "cached"
-        elif str(i) in self.project.changes:
-            status = "updated"
-        else:
-            status = "new"
-        self.timeline.cue_status(i, status)
+        self.timeline.cue_status(i, self.project.cue_state(i, self.opt, self.current_voice))
 
     def seek_to(self, i, *args):
         if not self.project.video:
@@ -398,13 +438,24 @@ class Window(QMainWindow, Listen):
         self.refresh_cue(index)
 
     def update_controls(self):
-        for w in self.locked:
+        busy = self.busy or self.loading
+        for w in (
+            self.language,
+            self.lib,
+            self.settings,
+            self.voicelist,
+            self.captions,
+            self.add,
+            self.destination,
+            *self.sizes.values(),
+        ):
+            w.setEnabled(not busy)
+        for w in (self.vbtn, self.sbtn, self.timeline.begin):
             w.setEnabled(not self.busy)
-        self.timeline.begin.setEnabled(not self.busy)
-        self.preview.setEnabled(not self.busy and bool(self.project.rows and self.project.video))
+        self.preview.setEnabled(not busy and bool(self.project.rows and self.project.video))
         self.full.setEnabled(self.preview.isEnabled())
-        self.timeline.controls(self.busy)
-        self.listenBtn.setEnabled(bool(self.profile) and not self.busy)
+        self.timeline.controls(busy)
+        self.listenBtn.setEnabled(bool(self.profile) and not busy)
         self.abortBtn.setVisible(self.busy)
         self.abortBtn.setEnabled(self.runner.cancellable)
         self.full.setVisible(not self.busy)
@@ -416,7 +467,7 @@ class Window(QMainWindow, Listen):
             self.pbar.setValue(max(0, pct))
 
     def idle_text(self):
-        if self.busy:
+        if self.busy or self.loading:
             return
         p = self.project
         self.timeline.begin.setText(tr("导入字幕" if p.video else "选择视频和字幕"))
@@ -451,7 +502,7 @@ class Window(QMainWindow, Listen):
         return True
 
     def start(self, action):
-        if self.busy:
+        if self.busy or self.loading:
             return
         if not self.project.video or not self.project.rows:
             return msg(self, tr("请先导入视频和字幕。"))
@@ -473,43 +524,59 @@ class Window(QMainWindow, Listen):
         self.prepare(action, job)
 
     def prepare(self, action, job=None):
+        project, voice = self.project, self.current_voice
+        if not job or not voice or action == "redo":
+            return self._launch(action, job, False)
+
+        def check():
+            return project.cached(action, job["options"], job["index"], voice)
+
+        if action in ("full", "preview") and len(project.rows) >= BACKGROUND_ROWS:
+            return self._read(check, lambda cached: self._launch(action, job, cached))
+        try:
+            cached = check()
+        except (OSError, RuntimeError, ValueError) as exc:
+            return msg(self, exc)
+        self._launch(action, job, cached)
+
+    def _launch(self, action, job, cached):
         try:
             if job and action == "full":
                 output_folder(job["options"]["folder"])
-            cached = False
-            if job and self.profile:
-                voice = self.profile[self.voicelist.currentIndex()]
-                cached = self.project.cached(action, job["options"], job["index"], voice)
             if not cached and not self.ensure_device():
                 return
-            stages = plan(self.opt, action, cached=cached)
-            prompt, enough = download_prompt(self.opt, stages)
+            stages = resources.plan(self.opt, action, cached=cached)
         except (OSError, RuntimeError, ValueError) as exc:
             return msg(self, exc)
         if not stages:
             return self.status(tr("资源已就绪"), 100)
-        if prompt:
-            confirmed = msg(self, prompt, "准备资源", enough, directories=True)
-            if not enough or not confirmed:
-                return
+        if stages[0] in ("setup", "download"):
+            stages = ("preflight", *stages)
         self.runner.start(stages, self.opt, job)
         self.update_controls()
+
+    def confirm_download(self, reply, stages, job):
+        self.update_controls()
+        self.idle_text()
+        enough = reply["enough"]
+        if msg(self, reply["prompt"], "准备资源", enough, directories=True) and enough:
+            self.runner.start(stages, self.opt, job)
+            self.update_controls()
 
     def cancel(self):
         if self.runner.cancellable:
             self.runner.cancel()
             self.status(tr("正在取消…"), -1)
 
-    def cancelled(self):
-        self.refresh_model()
-        self.reset_states()
-        self.status(tr("任务已取消"), 0)
-
-    def failed(self, text):
-        self.refresh_model()
-        self.reset_states()
-        self.status(tr("任务失败"), 0)
-        msg(self, text, "任务失败")
+    def interrupted(self, error=""):
+        if self.runner.action == "preflight":
+            self.update_controls()
+        else:
+            self.refresh_model()
+            self.reset_states()
+        self.status(tr("任务失败" if error else "任务已取消"), 0)
+        if error:
+            msg(self, error, "任务失败")
 
     def completed(self, reply):
         self.update_controls()
@@ -517,29 +584,23 @@ class Window(QMainWindow, Listen):
         act = reply["action"]
         if act in ("setup", "download"):
             return self.status(tr("资源已就绪"), 100)
-        path = Path(reply["path"])
         count = reply["warnings"]
         if act in ("line", "redo"):
             if act == "redo":
                 self.invalidate()
             self.view.media.pause()
-            self.listen(path)
+            self.listen(Path(reply["path"]))
             self.status(
                 tr("第 {n} 句  ·  正在试听", n=reply.get("index", self.timeline.current) + 1)
                 + (tr("  ·  建议复听") if count else ""),
                 100,
             )
             return
-        try:
-            duration = probe(path)["ms"]
-        except Exception as exc:
-            self.failed(str(exc))
-            return
-        self.ports = {act: (path, duration, reply["start"])}
+        self.last_result = reply
         self.display(act, act == "preview")
         alert = tr("  ·  {n} 句需复听", n=count) if count else ""
         self.status(tr("{tag}已生成  ·  {n} 句", tag=self.result_title(), n=reply["count"]) + alert, 100)
-        self.state.setToolTip(str(path))
+        self.state.setToolTip(reply["path"])
 
     def closeEvent(self, e):
         if self.busy:
@@ -556,6 +617,7 @@ class Window(QMainWindow, Listen):
                 e.ignore()
                 return
         self.edit_timer.stop()
+        self._pending = self._incoming = None
         self.save()
         self.player.stop()
         self.player.setSource(QUrl())

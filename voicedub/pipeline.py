@@ -3,50 +3,20 @@
 import csv
 import os
 import tempfile
-from contextlib import nullcontext
-from dataclasses import dataclass
+from contextlib import ExitStack, nullcontext
 from pathlib import Path
 
 from . import audio, media
 from .i18n import STATUS, tr
-from .library import cache_file, checked_voice_id, existing, voicefile, voices
+from .library import cache_file, existing, voicefile, voices
 from .models import model_name, model_path, ready
-from .paths import BUNDLED, PREV, output_folder
-from .subtitles import Cue, stamp, validate_for_speech
+from .paths import BUNDLED
+from .project import Job, RenderResult, render_folder
+from .subtitles import Cue, checked_span, stamp
 
 
 class Stopped(Exception):
     """A cooperative stop leaves finished cache entries reusable."""
-
-
-@dataclass(frozen=True)
-class Span:
-    indices: range
-    start: int
-    end: int
-
-
-def select_span(action, rows, duration, index=-1):
-    if action in ("line", "redo"):
-        if not 0 <= index < len(rows):
-            raise ValueError(tr("请选择一条字幕。"))
-        return Span(range(index, index + 1), rows[index].start, rows[index].end)
-    if action == "full":
-        return Span(range(len(rows)), 0, duration)
-    if action != "preview":
-        raise ValueError(tr("未知任务。"))
-    start = max(0, rows[0].start - 500)
-    count = sum(c.start < start + 15000 for c in rows)
-    end = min(duration, max(start + 15000, rows[count - 1].end))
-    return Span(range(count), start, end)
-
-
-def checked_span(action, rows, duration, index=-1):
-    if not rows:
-        raise ValueError(tr("未读到有效字幕。"))
-    span = select_span(action, rows, duration, index)
-    validate_for_speech(rows, duration, span.indices)
-    return span
 
 
 def make_narrator(options, voice, notify):
@@ -148,39 +118,18 @@ def publish(tmp, folder, stem, report):
         name = stem[:65] + ("" if n == 1 else f"_{n:02}")
         dest = folder / (name + ".mp4")
         record = dest.with_suffix(".tsv")
-        reserved = []
-        try:
-            for out in (dest, record):
-                out.touch(exist_ok=False)
-                reserved.append(out)
-        except FileExistsError:
-            for out in reserved:
-                out.unlink(missing_ok=True)
-            continue
-        except OSError:
-            for out in reserved:
-                out.unlink(missing_ok=True)
-            raise
-        try:
+        with ExitStack() as rollback:
+            try:
+                for out in (dest, record):
+                    out.touch(exist_ok=False)
+                    rollback.callback(out.unlink, missing_ok=True)
+            except FileExistsError:
+                continue
             os.replace(tmp / "qc.tsv", record)
             os.replace(tmp / "video.mp4", dest)
-        except OSError:
-            for out in reserved:
-                out.unlink(missing_ok=True)
-            raise
-        return dest
+            rollback.pop_all()
+            return dest
     raise RuntimeError(tr("输出目录中的同名文件太多，请更换目录。"))
-
-
-def render_folder(job):
-    opt = job["options"]
-    folder = (
-        output_folder(opt["folder"]) if job["action"] == "full" else PREV / checked_voice_id(opt["voice"])
-    )
-    folder.mkdir(parents=True, exist_ok=True)
-    if not os.access(folder, os.W_OK):
-        raise ValueError(tr("目录没有写权限，请更换输出目录。"))
-    return folder
 
 
 def _workspace(job, folder):
@@ -193,7 +142,7 @@ def _workspace(job, folder):
     return nullcontext(path)
 
 
-def work(job, abort, synth=None, emit=lambda *args, **kw: None):
+def work(job: Job, abort, synth=None, emit=lambda *args, **kw: None) -> RenderResult:
     def status(text, pct=-1):
         emit("status", text=text, pct=pct)
 
@@ -216,6 +165,7 @@ def work(job, abort, synth=None, emit=lambda *args, **kw: None):
         tmp = Path(wd)
         aligned, report = align(rows, paths, span, tmp, abort, emit, status)
         abort()
+        duration = None
         if action in ("line", "redo"):
             dest = folder / f"line-{opt['size']}-{span.indices.start}.wav"
             os.replace(aligned[0][1], dest)
@@ -224,7 +174,7 @@ def work(job, abort, synth=None, emit=lambda *args, **kw: None):
             mix = tmp / "narration.wav"
             audio.mix(mix, aligned, span.end - span.start)
             status(tr("正在封装视频"), 89)
-            media.video_export(
+            duration = media.video_export(
                 source,
                 tmp / "video.mp4",
                 [c for c, _ in aligned],
@@ -243,8 +193,9 @@ def work(job, abort, synth=None, emit=lambda *args, **kw: None):
                 os.replace(tmp / "video.mp4", dest)
             else:
                 dest = publish(tmp, folder, source.stem + "_" + opt["size"] + "_配音", report)
-        return dict(
+        return RenderResult(
             path=str(dest),
+            duration=duration,
             action=action,
             index=span.indices.start,
             start=span.start,

@@ -276,3 +276,33 @@ def validate_for_speech(rows, duration, indices=None):
             continue
         if error := speech_error(cue, i):
             raise ValueError(error)
+
+
+@dataclass(frozen=True)
+class Span:
+    indices: range
+    start: int
+    end: int
+
+
+def select_span(action, rows, duration, index=-1):
+    if action in ("line", "redo"):
+        if not 0 <= index < len(rows):
+            raise ValueError(tr("请选择一条字幕。"))
+        return Span(range(index, index + 1), rows[index].start, rows[index].end)
+    if action == "full":
+        return Span(range(len(rows)), 0, duration)
+    if action != "preview":
+        raise ValueError(tr("未知任务。"))
+    start = max(0, rows[0].start - 500)
+    count = sum(c.start < start + 15000 for c in rows)
+    end = min(duration, max(start + 15000, rows[count - 1].end))
+    return Span(range(count), start, end)
+
+
+def checked_span(action, rows, duration, index=-1):
+    if not rows:
+        raise ValueError(tr("未读到有效字幕。"))
+    span = select_span(action, rows, duration, index)
+    validate_for_speech(rows, duration, span.indices)
+    return span

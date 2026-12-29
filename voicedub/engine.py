@@ -12,12 +12,27 @@ import urllib.request
 import uuid
 import zipfile
 import zlib
+from dataclasses import dataclass
 from pathlib import Path, PurePosixPath
 
 from .i18n import tr
-from .paths import HOME, NO_CONSOLE, ROOT, WINDOWS, worker_exe
+from .paths import HOME, NO_CONSOLE, ROOT, WINDOWS, executable, worker_exe
 
 MANIFEST = ROOT / ("windows" if WINDOWS else "ubuntu") / "engine.lock"
+
+
+def device_label():
+    try:
+        gpu = subprocess.check_output(
+            [executable("nvidia-smi"), "--query-gpu=name", "--format=csv,noheader"],
+            timeout=4,
+            stdin=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+            creationflags=NO_CONSOLE,
+        )
+        return gpu.decode().splitlines()[0].replace("NVIDIA GeForce ", "")
+    except (OSError, subprocess.SubprocessError, UnicodeError, IndexError):
+        return None
 
 
 def specs(device):
@@ -221,27 +236,39 @@ def _interrupted_files(root, wheels):
                         yield path
 
 
-def disk_plan(device, directory=None, *, reclaim=False):
+@dataclass(frozen=True)
+class DiskPlan:
+    cache: Path
+    wheels: dict[Path, tuple[int, str, str]]
+    verified: set[Path]
+    interrupted: dict[Path, int]
+    download: int
+    required: int
+
+    @property
+    def reservation(self):
+        """Space needed before reclaiming intact files from an interrupted unpack."""
+        return max(self.download, self.required - sum(self.interrupted.values()))
+
+
+def disk_plan(device, directory=None):
     root = engine_dir(device, directory)
     custom = root.parent != HOME / "engines"
     cache = root.parent / ".vds-downloads" if custom else HOME / "downloads"
     if cache.resolve() != cache:
         raise ValueError(tr("引擎目录异常，请移走后重试。\n{root}", root=cache))
-    items = list(specs(device))
-    paths = []
-    wheels = []
+    wheels = {}
+    cached = set()
     extra = 0
-    for size, sha, url in items:
+    for size, sha, url in specs(device):
         path = cache / url.rsplit("/", 1)[-1].replace("%2B", "+")
         legacy = root.parent / "downloads" / path.name
         # A custom root's old downloads/ may contain the user's own files. Only read verified wheels.
         if custom and verified(legacy, size, sha):
-            paths.append(legacy)
-            wheels.append(legacy)
-            continue
-        paths.append(path)
-        if verified(path, size, sha):
-            wheels.append(path)
+            path = legacy
+        wheels[path] = (size, sha, url)
+        if path == legacy or verified(path, size, sha):
+            cached.add(path)
             continue
         partial = path.with_suffix(".part")
         present = partial.stat().st_size if partial.is_file() else 0
@@ -250,13 +277,8 @@ def disk_plan(device, directory=None, *, reclaim=False):
         elif not verified(partial, size, sha):
             extra += size
     unpacked = (8 if WINDOWS else 10) if device == "cuda" else 2.3
-    required = int(unpacked * 1e9) + extra
-    for path in set(_interrupted_files(root, wheels)):
-        if reclaim:
-            path.unlink()
-        else:
-            required -= path.stat().st_size
-    return cache, items, paths, extra, max(extra, required)
+    interrupted = {p: p.stat().st_size for p in _interrupted_files(root, cached)}
+    return DiskPlan(cache, wheels, cached, interrupted, extra, int(unpacked * 1e9) + extra)
 
 
 def prepare(device, notify):
@@ -267,20 +289,22 @@ def prepare(device, notify):
         root.resolve() != root or not any((root / name).is_file() for name in (".vds-install", ".ready"))
     ):
         raise ValueError(tr("引擎目录异常，请移走后重试。\n{root}", root=root))
-    cache, items, paths, _, required = disk_plan(device, reclaim=True)
-    cache.mkdir(parents=True, exist_ok=True)
-    total = sum(size for size, _, _ in items)
-    if shutil.disk_usage(cache).free < required:
+    plan = disk_plan(device)
+    plan.cache.mkdir(parents=True, exist_ok=True)
+    for path in plan.interrupted:
+        path.unlink()
+    if shutil.disk_usage(plan.cache).free < plan.required:
         raise ValueError(
             tr(
                 "请先在 {folder} 所在磁盘为引擎预留约 {gb:.1f} GB 空间。",
                 folder=root.parent,
-                gb=required / 1e9,
+                gb=plan.required / 1e9,
             )
         )
+    total = sum(size for size, _, _ in plan.wheels.values())
     done = 0
     last = -1
-    for (size, sha, url), path in zip(items, paths, strict=True):
+    for path, (size, sha, url) in plan.wheels.items():
 
         def tick(n):
             nonlocal last
@@ -296,19 +320,18 @@ def prepare(device, notify):
                 )
                 last = pct
 
-        if path.parent == cache:
-            fetch(url, path, size, sha, tick)
-        else:
+        if path in plan.verified:
             tick(size)
+        else:
+            fetch(url, path, size, sha, tick)
         done += size
     root.parent.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(prefix=f".vds-install-{root.name}-", dir=root.parent) as tmp:
         stage = Path(tmp)
         (stage / ".vds-install").touch()
-        for i, p in enumerate(paths):
-            notify(
-                tr("解压配音引擎  ·  {n} / {total}", n=i + 1, total=len(paths)), 75 + int(21 * i / len(paths))
-            )
+        count = len(plan.wheels)
+        for i, p in enumerate(plan.wheels):
+            notify(tr("解压配音引擎  ·  {n} / {total}", n=i + 1, total=count), 75 + int(21 * i / count))
             unpack(p, stage)
         notify(tr("正在检查本地推理和计算设备"), 97)
         check_imports(device, stage)
@@ -323,8 +346,8 @@ def prepare(device, notify):
             if backup.exists():
                 backup.rename(root)
             raise
-    for p in paths:
-        if p.parent != cache:
+    for p in plan.wheels:
+        if p.parent != plan.cache:
             continue
         try:
             p.unlink(missing_ok=True)

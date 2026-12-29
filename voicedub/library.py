@@ -71,33 +71,9 @@ def save_voice(src, name, transcript, start=0, limit=30):
     src = Path(src).resolve()
     if not src.is_file():
         raise ValueError(tr("请选择本地录音。"))
-    raw = run(
-        [
-            "ffmpeg",
-            "-v",
-            "error",
-            "-nostdin",
-            "-protocol_whitelist",
-            "file,pipe",
-            "-ss",
-            str(start),
-            "-i",
-            src,
-            "-t",
-            str(limit + 0.1),
-            "-map",
-            "0:a:0",
-            "-vn",
-            "-ac",
-            "1",
-            "-ar",
-            "24000",
-            "-f",
-            "s16le",
-            "-",
-        ],
-        timeout=45,
-    )
+    from .recording import decode_args
+
+    raw = run(["ffmpeg", *decode_args(src, start, limit + 0.1)], timeout=45)
     if len(raw) > 48000 * (limit + 0.05) and limit == 30 and start == 0:
         raise ValueError(tr("音频超过 30 秒，请指定起点和截取长度，并只填写对应片段的原文。"))
     return save_pcm(raw[: round(limit * 24000) * 2], name, transcript)

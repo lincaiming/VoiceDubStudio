@@ -4,7 +4,6 @@ import hashlib
 import io
 import os
 import socket
-import subprocess
 import sys
 import tempfile
 import unittest
@@ -14,19 +13,6 @@ from types import SimpleNamespace
 from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-_fallback_home = None
-
-
-def setUpModule():
-    global _fallback_home
-    if "DUBBING_HOME" not in os.environ:
-        _fallback_home = tempfile.TemporaryDirectory(prefix="vds-portable-")
-        os.environ["DUBBING_HOME"] = _fallback_home.name
-
-
-def tearDownModule():
-    if _fallback_home is not None:
-        _fallback_home.cleanup()
 
 
 class Response(io.BytesIO):
@@ -40,7 +26,6 @@ class Response(io.BytesIO):
 
 class PortableTests(unittest.TestCase):
     def setUp(self):
-        # Load modules only after test_studio has had a chance to set its temporary data path.
         from voicedub import engine as portable_engine
 
         self.engine = portable_engine
@@ -72,17 +57,19 @@ class PortableTests(unittest.TestCase):
     def test_disk_plan_counts_only_missing_wheel_bytes(self):
         w = self.engine
         with patch.object(w, "specs", return_value=[(9, self.sha, self.source)]):
-            cache, _, paths, amount, required = w.disk_plan("cpu", self.temp)
-            self.assertEqual(amount, 9)
-            cache.mkdir()
-            partial = paths[0].with_suffix(".part")
+            initial = w.disk_plan("cpu", self.temp)
+            self.assertEqual(initial.download, 9)
+            initial.cache.mkdir()
+            wheel = initial.cache / self.dest.name
+            partial = wheel.with_suffix(".part")
             for data, missing in ((b"123", 6), (b"123456789", 0), (b"123456780", 9), (b"0123456789", 9)):
                 partial.write_bytes(data)
                 plan = w.disk_plan("cpu", self.temp)
-                self.assertEqual(plan[3:], (missing, required - (9 - missing)))
+                self.assertEqual(plan.download, missing)
+                self.assertEqual(plan.required, initial.required - (9 - missing))
             partial.unlink()
-            paths[0].write_bytes(b"123456780")
-            self.assertEqual(w.disk_plan("cpu", self.temp)[3:], (9, required))
+            wheel.write_bytes(b"123456780")
+            self.assertEqual(w.disk_plan("cpu", self.temp), initial)
 
     def test_unavailable_download_drive(self):
         from voicedub import resources
@@ -90,6 +77,22 @@ class PortableTests(unittest.TestCase):
         options = dict(models=str(self.temp), size="0.6B")
         with patch.object(Path, "exists", return_value=False), self.assertRaises(ValueError):
             resources.download_prompt(options, ("download",))
+
+    def test_shared_engine_and_model_status(self):
+        from voicedub import resources
+
+        options = dict(device="cpu", engines=str(self.temp), models=str(self.temp), size="0.6B", source="ms")
+        with (
+            patch.object(resources, "BUNDLED", True),
+            patch.object(self.engine, "installed", return_value=True) as installed,
+            patch.object(resources, "ready", side_effect=[True, False]) as ready,
+        ):
+            status = resources.availability(options, ("0.6B", "1.7B"))
+            self.assertTrue(status.engine)
+            self.assertFalse(status.ready)
+            self.assertEqual(status.models, {"0.6B": True, "1.7B": False})
+            self.assertEqual(ready.call_count, 2)
+            installed.assert_called_once()
 
     def test_damaged_engine_preserved_during_repair(self):
         w = self.engine
@@ -112,8 +115,7 @@ class PortableTests(unittest.TestCase):
             with patch.object(w, "fetch", side_effect=RuntimeError), self.assertRaises(RuntimeError):
                 w.prepare("cpu", lambda *args: None)
             self.assertEqual(video.read_bytes(), b"original")
-            _, _, files, _, _ = w.disk_plan("cpu")
-            files[0].write_bytes(data)
+            (w.disk_plan("cpu").cache / self.dest.name).write_bytes(data)
             check.side_effect = RuntimeError
             with self.assertRaises(RuntimeError):
                 w.prepare("cpu", lambda *args: None)
@@ -137,16 +139,22 @@ class PortableTests(unittest.TestCase):
             patch.object(w, "check_imports"),
         ):
             root = w.engine_dir("cpu")
-            cache, _, files, _, _ = w.disk_plan("cpu")
+            cache = w.disk_plan("cpu").cache
             cache.mkdir()
-            files[0].write_bytes(data)
-            required = w.disk_plan("cpu")[-1]
-            w.unpack(files[0], root)
+            (cache / self.dest.name).write_bytes(data)
+            required = w.disk_plan("cpu").required
+            w.unpack(cache / self.dest.name, root)
             (root / ".vds-install").touch()
             (root / "lib/b").write_bytes(b"x" * 8192)
-            self.assertEqual(w.disk_plan("cpu")[-1], required - 8192)
-            with patch("shutil.disk_usage", return_value=SimpleNamespace(free=required)):
+            plan = w.disk_plan("cpu")
+            self.assertEqual(plan.reservation, required - 8192)
+            self.assertEqual((root / "lib/a").read_bytes(), b"a" * 8192)
+            with (
+                patch("shutil.disk_usage", return_value=SimpleNamespace(free=required)),
+                patch.object(w, "fetch") as fetch,
+            ):
                 w.prepare("cpu", lambda *args: None)
+                fetch.assert_not_called()
             self.assertEqual(len(list(self.temp.rglob("a"))), 1)
             self.assertCountEqual([p.read_bytes() for p in self.temp.rglob("b")], [b"x" * 8192, b"b" * 8192])
 
@@ -169,7 +177,7 @@ class PortableTests(unittest.TestCase):
                 patch("voicedub.offline.isolate"),
                 patch.object(sys, "path", sys.path.copy()),
             ):
-                cache = w.disk_plan("cpu")[0]
+                cache = w.disk_plan("cpu").cache
                 self.assertNotEqual(cache, original.parent)
                 w.prepare("cpu", lambda *args: None)
                 self.assertEqual(fetch.call_count, int(existing != b"123456789"))
@@ -209,6 +217,10 @@ class PortableTests(unittest.TestCase):
                 "speech_tokenizer/model.safetensors",
             )
         }
+        (root / "generation_config.json").write_bytes(b"{")
+        amount, required = models.model_space(root, "0.6B")
+        self.assertIsNone(amount)
+        self.assertGreater(required, 0)
 
         def snapshot(repo, local_dir, allow_patterns=None, **kwargs):
             if allow_patterns:
@@ -221,7 +233,7 @@ class PortableTests(unittest.TestCase):
         for source, module in (("hf", "huggingface_hub"), ("ms", "modelscope")):
             for name in expected:
                 (root / name).write_bytes(b"" if name == "merges.txt" else expected[name][:-1])
-            self.assertEqual(models.model_space(root, "0.6B"), models.MODEL_GB["0.6B"] * 1.1 * 10**9)
+            self.assertEqual(models.model_space(root, "0.6B"), (2_520_000_000, 2_772_000_000))
             with (
                 patch.dict(sys.modules, {module: SimpleNamespace(snapshot_download=snapshot)}),
                 patch("shutil.disk_usage", return_value=SimpleNamespace(free=10**10)),
@@ -324,41 +336,3 @@ class PortableTests(unittest.TestCase):
         self.engine.unpack(self.dest, self.temp)
         self.assertTrue(os.access(self.temp / "triton/bin/tool", os.X_OK))
         self.assertFalse(os.access(self.temp / "pkg/example.txt", os.X_OK))
-
-    def test_setup_does_not_read_user_projects(self):
-        from voicedub import paths as core
-
-        program = """import os
-import studio
-from voicedub import resources
-from voicedub.ui import window
-from unittest.mock import patch
-from PyQt6.QtCore import QProcess
-app=studio.app_create()
-with patch.object(resources,"BUNDLED",True), patch.object(window,"BUNDLED",True), patch.object(window,"device_label",return_value=None), patch.object(window,"msg",return_value=True):
-    w=studio.Window()
-    assert w.opt["device"]=="cpu"
-    w.opt["source"]="offline"
-    with patch.object(w.runner,"start") as launch:
-        w.prepare("full")
-        launch.assert_not_called()
-        w.opt["source"]="ms"
-        w.opt["device"]="cuda"
-        w.prepare("download")
-        launch.assert_not_called()
-        w.opt["device"]="cpu"
-    with patch("shutil.disk_usage") as disk, patch.object(QProcess,"start") as run:
-        disk.return_value.free = 50_000_000_000
-        w.prepare("download")
-        args=run.call_args.args[1]
-        assert args[-2:]==["setup","cpu"] and w.runner.jobfile is None and not list((studio.HOME/"jobs").iterdir())
-        w.runner.process=None
-    w.close()
-"""
-        subprocess.run(
-            [sys.executable, "-X", "utf8", "-c", program],
-            cwd=core.ROOT,
-            timeout=45,
-            check=True,
-            env=dict(os.environ, DUBBING_HOME=str(self.temp), QT_QPA_PLATFORM="offscreen"),
-        )

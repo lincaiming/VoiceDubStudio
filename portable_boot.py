@@ -26,7 +26,8 @@ def open_gui():
         os.environ["DUBBING_HOME"] = sandbox.name
     sys.path.insert(0, str(root / "app"))
     from voicedub.i18n import set_language
-    from voicedub.paths import BUNDLED, executable, load_settings, worker_exe
+    from voicedub.paths import BUNDLED, executable, worker_exe
+    from voicedub.settings import load_settings
 
     set_language(load_settings()["language"])
 
@@ -76,7 +77,7 @@ def open_gui():
             win = studio.Window()
             win.show()
             app.processEvents()
-            assert BUNDLED and win.isVisible() and not win.busy and win.timeline.table.rowCount() == 0
+            assert BUNDLED and win.isVisible() and not win.busy and win.timeline.model.rowCount() == 0
             assert 0 < download_mb("cpu") < download_mb("cuda")
             win.sizes["1.7B"].click()
             assert win.opt["size"] == "1.7B"

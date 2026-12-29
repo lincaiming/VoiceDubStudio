@@ -8,7 +8,7 @@ from PyQt6.QtWidgets import QCheckBox, QDoubleSpinBox, QWidget
 
 from ..i18n import tr
 from ..paths import executable
-from ..recording import MAX, MIN, RATE, Recording
+from ..recording import MAX, MIN, RATE, Recording, decode_args
 from .player import Listen
 from .waveform import Waveform
 from .widgets import box, button, label, row
@@ -102,28 +102,7 @@ class ClipEditor(QWidget, Listen):
         proc.readyReadStandardOutput.connect(self.drain)
         proc.finished.connect(self.finished)
         proc.errorOccurred.connect(self.error)
-        proc.start(
-            executable("ffmpeg"),
-            [
-                "-v",
-                "error",
-                "-nostdin",
-                "-protocol_whitelist",
-                "file,pipe",
-                "-i",
-                str(path.resolve()),
-                "-map",
-                "0:a:0",
-                "-vn",
-                "-ac",
-                "1",
-                "-ar",
-                str(RATE),
-                "-f",
-                "s16le",
-                "pipe:1",
-            ],
-        )
+        proc.start(executable("ffmpeg"), decode_args(path))
 
     def drain(self):
         if self.process:

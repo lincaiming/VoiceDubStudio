@@ -60,10 +60,14 @@ def ready(folder):
 
 
 def model_space(folder, size):
-    needed = MODEL_GB[size] * 1.1 * 10**9
+    """Estimate missing weights separately from scratch space for the download."""
+    total = round(MODEL_GB[size] * 1e9)
     # Replacement weights must fit alongside the damaged copies until verified.
-    already = sum((folder / name).stat().st_size for name in WEIGHTS if _valid(folder / name))
-    return max(0, needed - already)
+    present = [(folder / name).stat().st_size for name in WEIGHTS if _valid(folder / name)]
+    if len(present) == len(WEIGHTS):
+        return None, total // 10  # Config and tokenizer sizes are not in the weight catalog.
+    amount = max(0, total - sum(present))
+    return amount, amount + total // 10
 
 
 def ensure_model(root, size, source, notify):
@@ -77,7 +81,8 @@ def ensure_model(root, size, source, notify):
     folder.mkdir(parents=True, exist_ok=True)
     import shutil
 
-    if shutil.disk_usage(folder).free < model_space(folder, size):
+    _, required = model_space(folder, size)
+    if shutil.disk_usage(folder).free < required:
         raise RuntimeError(tr("模型目录可用空间不足。请在设置中选择空闲空间更大的磁盘。"))
     repo = "Qwen/" + model_name(size)
     notify(tr("正在下载 {size} 语音模型，请保持网络连接", size=size))

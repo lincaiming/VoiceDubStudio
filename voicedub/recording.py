@@ -12,6 +12,17 @@ MIN = 300
 MAX = 3000
 
 
+def decode_args(path, start=0, duration=None):
+    """Decode the same local reference PCM for GUI trimming and direct voice imports."""
+    args = ["-v", "error", "-nostdin", "-protocol_whitelist", "file,pipe"]
+    if start:
+        args += ["-ss", str(start)]
+    args += ["-i", str(path.resolve())]
+    if duration is not None:
+        args += ["-t", str(duration)]
+    return args + ["-map", "0:a:0", "-vn", "-ac", "1", "-ar", str(RATE), "-f", "s16le", "pipe:1"]
+
+
 def suggest(rms):
     """Find sustained audio, keep 120 ms of context and leave internal gaps alone."""
     n = len(rms)
